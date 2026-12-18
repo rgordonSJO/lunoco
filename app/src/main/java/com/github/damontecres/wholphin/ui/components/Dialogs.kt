@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +52,12 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import com.github.damontecres.wholphin.ui.theme.GlassDialog
+import com.github.damontecres.wholphin.ui.theme.GlassAction
+import com.github.damontecres.wholphin.ui.theme.GlassTokens
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -215,6 +224,7 @@ fun DialogPopup(
     waitToLoad: Boolean = true,
     properties: DialogProperties = DialogProperties(),
     elevation: Dp = 1.dp,
+    episodeGlass: Boolean = false,
 ) {
     var waiting by remember { mutableStateOf(waitToLoad) }
     if (showDialog) {
@@ -229,6 +239,22 @@ fun DialogPopup(
             }
         } else {
             waiting = false
+        }
+        if (episodeGlass) {
+            GlassDialog(
+                onDismissRequest,
+                Modifier.widthIn(max = 380.dp).fillMaxWidth(.9f).testTag("lunoco-episode-menu"),
+                protectText = true,
+            ) {
+                CompactEpisodeMenu(
+                    title,
+                    dialogItems.filterIsInstance<DialogItem>(),
+                    waiting,
+                    onReleased = { waiting = false },
+                    onDismissRequest = onDismissRequest,
+                )
+            }
+            return
         }
         Dialog(
             onDismissRequest = onDismissRequest,
@@ -266,6 +292,83 @@ fun DialogPopup(
                         }.drawBehind { drawRect(color = elevatedContainerColor) }
                         .padding(PaddingValues(24.dp)),
             )
+        }
+    }
+}
+
+@Composable
+private fun CompactEpisodeMenu(
+    title: String,
+    items: List<DialogItem>,
+    waiting: Boolean,
+    onReleased: () -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    val initialFocus = remember { FocusRequester() }
+    val firstEnabled = items.indexOfFirst { it.enabled }
+    val listState = rememberLazyListState()
+    Column(
+        Modifier.onPreviewKeyEvent { event ->
+            val code = event.nativeKeyEvent.keyCode
+            if (waiting && (code == KeyEvent.KEYCODE_ENTER ||
+                    code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER)
+            ) {
+                if (event.type == KeyEventType.KeyUp) onReleased()
+                true
+            } else false
+        },
+        verticalArrangement = Arrangement.spacedBy(GlassTokens.SmallGap),
+    ) {
+        Text(title, style = GlassTokens.Title, color = GlassTokens.Text,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        CompositionLocalProvider(LocalContentColor provides GlassTokens.Text) {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(GlassTokens.FocusWidth),
+                modifier = Modifier.heightIn(max = GlassTokens.MenuActionsMaxHeight)
+                    .testTag("lunoco-episode-menu-actions"),
+                verticalArrangement = Arrangement.spacedBy(GlassTokens.SmallGap),
+            ) {
+                itemsIndexed(items) { index, item ->
+                    GlassAction(
+                        onClick = {
+                            if (item.dismissOnClick) onDismissRequest()
+                            item.onClick()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                            .then(if (index == firstEnabled) Modifier.focusRequester(initialFocus) else Modifier),
+                        primary = index == firstEnabled,
+                        enabled = !waiting && item.enabled,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(GlassTokens.Gap)) {
+                            item.leadingContent?.let { Box(content = it) }
+                            Column(Modifier.weight(1f)) {
+                                item.overlineContent?.invoke()
+                                item.headlineContent()
+                                item.supportingContent?.invoke()
+                            }
+                            item.trailingContent?.invoke()
+                        }
+                    }
+                }
+            }
+        }
+        if (listState.canScrollForward || listState.canScrollBackward) {
+            Text(
+                stringResource(if (listState.canScrollForward) R.string.lunoco_scroll_more else R.string.lunoco_scroll_end),
+                color = GlassTokens.Muted,
+                style = GlassTokens.Label,
+            )
+        }
+    }
+    LaunchedEffect(waiting, firstEnabled) {
+        if (!waiting && firstEnabled >= 0) {
+            if (listState.layoutInfo.visibleItemsInfo.none { it.index == firstEnabled }) {
+                listState.scrollToItem(firstEnabled)
+            }
+            withFrameNanos { }
+            initialFocus.requestFocus()
         }
     }
 }

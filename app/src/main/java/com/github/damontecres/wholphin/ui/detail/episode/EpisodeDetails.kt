@@ -4,12 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,11 +23,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.github.damontecres.wholphin.ui.theme.GlassAction
 import com.github.damontecres.wholphin.R
 import com.github.damontecres.wholphin.data.ChosenStreams
 import com.github.damontecres.wholphin.data.model.BaseItem
@@ -34,21 +38,18 @@ import com.github.damontecres.wholphin.ui.components.ContextMenu
 import com.github.damontecres.wholphin.ui.components.ContextMenuActions
 import com.github.damontecres.wholphin.ui.components.ContextMenuDialog
 import com.github.damontecres.wholphin.ui.components.ErrorMessage
-import com.github.damontecres.wholphin.ui.components.ExpandablePlayButtons
+import com.github.damontecres.wholphin.ui.components.ExpandablePlayButton
 import com.github.damontecres.wholphin.ui.components.HeaderUtils
 import com.github.damontecres.wholphin.ui.components.LoadingPage
 import com.github.damontecres.wholphin.ui.components.Optional
 import com.github.damontecres.wholphin.ui.data.AddPlaylistViewModel
-import com.github.damontecres.wholphin.ui.data.ChooseVersionParams
 import com.github.damontecres.wholphin.ui.data.ItemDetailsDialog
 import com.github.damontecres.wholphin.ui.data.ItemDetailsDialogInfo
 import com.github.damontecres.wholphin.ui.detail.PlaylistDialog
 import com.github.damontecres.wholphin.ui.nav.Destination
-import com.github.damontecres.wholphin.ui.rememberInt
 import com.github.damontecres.wholphin.util.DataLoadingState
 import com.github.damontecres.wholphin.util.ExceptionHandler
 import kotlinx.coroutines.launch
-import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.extensions.ticks
 import org.jellyfin.sdk.model.serializer.toUUID
 import java.util.UUID
@@ -72,6 +73,7 @@ fun EpisodeDetails(
     val state by viewModel.state.collectAsState()
 
     var overviewDialog by remember { mutableStateOf<ItemDetailsDialogInfo?>(null) }
+    var synopsisEpisode by remember { mutableStateOf<BaseItem?>(null) }
     var showContextMenu by remember { mutableStateOf<ContextMenu?>(null) }
     var showPlaylistDialog by remember { mutableStateOf<Optional<UUID>>(Optional.absent()) }
     val playlistState by playlistViewModel.playlistState.collectAsState()
@@ -93,6 +95,7 @@ fun EpisodeDetails(
                 onSendMediaInfo = viewModel.serverReportService::sendMediaReportFor,
                 onDeleteItem = viewModel::deleteItem,
                 onShowOverview = { overviewDialog = ItemDetailsDialogInfo(it) },
+                onShowSynopsis = { synopsisEpisode = it },
                 onChooseVersion = { item, source ->
                     viewModel.savePlayVersion(
                         item,
@@ -133,7 +136,6 @@ fun EpisodeDetails(
                 }
             }
             EpisodeDetailsContent(
-                preferences = preferences,
                 ep = ep,
                 chosenStreams = state.chosenStreams,
                 playOnClick = {
@@ -143,10 +145,6 @@ fun EpisodeDetails(
                             it.inWholeMilliseconds,
                         ),
                     )
-                },
-                overviewOnClick = {
-                    overviewDialog =
-                        ItemDetailsDialogInfo(ep)
                 },
                 moreOnClick = {
                     showContextMenu =
@@ -162,19 +160,11 @@ fun EpisodeDetails(
                             actions = contextActions,
                         )
                 },
-                watchOnClick = {
-                    viewModel.setWatched(ep.id, !ep.played)
-                },
-                favoriteOnClick = {
-                    viewModel.setFavorite(ep.id, !ep.favorite)
-                },
-                canDelete = canDelete,
-                onConfirmDelete = { viewModel.deleteItem(ep) },
-                onChooseVersion = { contextActions.onChooseVersion.invoke(ep, it) },
                 modifier = modifier,
             )
         }
     }
+    synopsisEpisode?.let { EpisodeSynopsisDialog(it) { synopsisEpisode = null } }
     overviewDialog?.let { info ->
         ItemDetailsDialog(
             info = info,
@@ -213,95 +203,56 @@ fun EpisodeDetails(
     }
 }
 
-private const val HEADER_ROW = 0
-
 @Composable
-fun EpisodeDetailsContent(
-    preferences: UserPreferences,
+private fun EpisodeDetailsContent(
     ep: BaseItem,
     chosenStreams: ChosenStreams?,
     playOnClick: (Duration) -> Unit,
-    overviewOnClick: () -> Unit,
-    watchOnClick: () -> Unit,
-    favoriteOnClick: () -> Unit,
     moreOnClick: () -> Unit,
-    canDelete: Boolean,
-    onConfirmDelete: () -> Unit,
-    onChooseVersion: (MediaSourceInfo) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var position by rememberInt(0)
-    val focusRequesters = remember { List(1) { FocusRequester() } }
-    val dto = ep.data
-    val resumePosition = dto.userData?.playbackPositionTicks?.ticks ?: Duration.ZERO
-
+    val playFocus = remember { FocusRequester() }
+    val resumePosition = ep.data.userData?.playbackPositionTicks?.ticks ?: Duration.ZERO
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
-    RequestOrRestoreFocus(focusRequesters.getOrNull(position))
+    RequestOrRestoreFocus(playFocus)
+
     Box(modifier = modifier) {
         LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(bottom = 8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             item {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .bringIntoViewRequester(bringIntoViewRequester),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoViewRequester),
                 ) {
                     EpisodeDetailsHeader(
-                        preferences = preferences,
                         ep = ep,
                         chosenStreams = chosenStreams,
-                        bringIntoViewRequester = bringIntoViewRequester,
-                        overviewOnClick = overviewOnClick,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = HeaderUtils.topPadding, bottom = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = HeaderUtils.topPadding, bottom = 16.dp),
                     )
-                    ExpandablePlayButtons(
-                        title = ep.title ?: "",
-                        resumePosition = resumePosition,
-                        watched = dto.userData?.played ?: false,
-                        favorite = dto.userData?.isFavorite ?: false,
-                        playOnClick = {
-                            position = HEADER_ROW
-                            playOnClick.invoke(it)
-                        },
-                        moreOnClick = moreOnClick,
-                        watchOnClick = watchOnClick,
-                        favoriteOnClick = favoriteOnClick,
-                        buttonOnFocusChanged = {
-                            if (it.isFocused) {
-                                position = HEADER_ROW
-                                scope.launch(ExceptionHandler()) {
-                                    bringIntoViewRequester.bringIntoView()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    ) {
+                        ExpandablePlayButton(
+                            title = if (resumePosition > Duration.ZERO) R.string.resume else R.string.play,
+                            resume = resumePosition,
+                            icon = Icons.Default.PlayArrow,
+                            onClick = playOnClick,
+                            modifier = Modifier.focusRequester(playFocus)
+                                .onFocusChanged {
+                                    if (it.isFocused) scope.launch(ExceptionHandler()) {
+                                        bringIntoViewRequester.bringIntoView()
+                                    }
                                 }
-                            }
-                        },
-                        trailers = null,
-                        trailerOnClick = {},
-                        canDelete = canDelete,
-                        onConfirmDelete = onConfirmDelete,
-                        chooseVersionParams =
-                            remember(chosenStreams, ep, onChooseVersion) {
-                                ChooseVersionParams(
-                                    chosenStreams = chosenStreams,
-                                    mediaSources = ep.data.mediaSources.orEmpty(),
-                                    onChooseVersion = onChooseVersion,
-                                )
-                            },
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 16.dp)
-                                .focusRequester(focusRequesters[HEADER_ROW]),
-                    )
+                                .episodeSelect(
+                                    onPlay = { playOnClick(resumePosition) },
+                                    onOptions = moreOnClick,
+                                ),
+                        )
+                        GlassAction(stringResource(R.string.episode_options), onClick = moreOnClick)
+                    }
                 }
             }
         }

@@ -769,6 +769,25 @@ class SpotlightFocusUiTest {
         verify(exactly = 0) { viewModel.load(any()) }
     }
 
+    @Test fun completeResumeCardVisibleBeforeFirstDownAndAfterPaging() {
+        render()
+        val play = compose.onNodeWithText("Play").assertIsFocused().fetchSemanticsNode().boundsInRoot
+        val card = compose.onNodeWithContentDescription("Resume movie")
+        fun completeCard() {
+            val node = card.assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+            org.junit.Assert.assertTrue(node.boundsInRoot.top > play.bottom)
+        }
+        completeCard()
+        val next = compose.onNodeWithContentDescription("Next Spotlight movie")
+        next.requestFocus()
+        next.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        next.assertIsFocused()
+        compose.onNodeWithText("Feature B").assertIsDisplayed()
+        assertEquals(play, compose.onNodeWithText("Play").fetchSemanticsNode().boundsInRoot)
+        completeCard()
+    }
+
     @Test fun dpadMovesBetweenControlsAndRowThenBackFocusesHome() {
         render()
         compose.onNodeWithText("Play").assertIsFocused()
@@ -776,11 +795,21 @@ class SpotlightFocusUiTest {
         compose.onNodeWithText("Details").assertIsFocused()
         compose.onNodeWithText("Details").performKeyInput { pressKey(Key.DirectionDown) }
         val card = compose.onNodeWithContentDescription("Resume movie")
-        card.assertIsFocused().assertWidthIsEqualTo(160.dp)
-        val focusedSize = card.fetchSemanticsNode().boundsInRoot.size
+        card.assertIsFocused().assertWidthIsEqualTo(192.dp)
+        val focusedCard = card.assertIsDisplayed().fetchSemanticsNode()
+        val focusedSize = focusedCard.size
+        assertEquals("The entire focused card must be in view",
+            focusedSize.height.toFloat(), focusedCard.boundsInRoot.height, 1f)
         card.performKeyInput { pressKey(Key.DirectionUp) }
         compose.onNodeWithText("Details").assertIsFocused()
-        assertEquals(focusedSize, card.fetchSemanticsNode().boundsInRoot.size)
+        // Returning to the header must preserve the card geometry for the next Down.
+        assertEquals(focusedSize, card.assertIsDisplayed().fetchSemanticsNode().size)
+        compose.onNodeWithText("Details").performKeyInput { pressKey(Key.DirectionDown) }
+        val returned = card.assertIsFocused().assertIsDisplayed().fetchSemanticsNode()
+        assertEquals(focusedSize, returned.size)
+        assertEquals(focusedSize.height.toFloat(), returned.boundsInRoot.height, 1f)
+        card.performKeyInput { pressKey(Key.DirectionUp) }
+        compose.onNodeWithText("Details").assertIsFocused()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText("Home navigation").assertIsFocused()
         verify(exactly = 0) { viewModel.load(any()) }

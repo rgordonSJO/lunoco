@@ -44,7 +44,11 @@ import com.github.damontecres.wholphin.services.IntentResult
 import com.github.damontecres.wholphin.services.IntentService
 import com.github.damontecres.wholphin.services.LatestNextUpSchedulerService
 import com.github.damontecres.wholphin.services.NavigationManager
+import com.github.damontecres.wholphin.services.MusicService
+import com.github.damontecres.wholphin.services.NowPlayingStatus
 import com.github.damontecres.wholphin.services.PlaybackLifecycleObserver
+import com.github.damontecres.wholphin.services.PlayerFactory
+import com.github.damontecres.wholphin.services.isReleased
 import com.github.damontecres.wholphin.services.RefreshRateService
 import com.github.damontecres.wholphin.services.ScreensaverService
 import com.github.damontecres.wholphin.services.ServerEventListener
@@ -112,6 +116,12 @@ class MainActivity : AppCompatActivity() {
 
     @Inject
     lateinit var updateChecker: UpdateChecker
+
+    @Inject
+    lateinit var playerFactory: PlayerFactory
+
+    @Inject
+    lateinit var musicService: dagger.Lazy<MusicService>
 
     @Inject
     lateinit var playbackLifecycleObserver: PlaybackLifecycleObserver
@@ -264,7 +274,12 @@ class MainActivity : AppCompatActivity() {
                                 DebugLogTree.INSTANCE.enabled = appPreferences.debugLogging
                             }
                             CompositionLocalProvider(LocalImageUrlService provides imageUrlService,
-                        com.github.damontecres.wholphin.ui.setup.LocalLunocoUpdater provides updateChecker) {
+                        com.github.damontecres.wholphin.ui.setup.LocalLunocoUpdater provides updateChecker,
+                                com.github.damontecres.wholphin.ui.setup.LocalLunocoUpdatePlaybackActive provides {
+                                    playerFactory.currentPlayer?.isReleased == false ||
+                                        musicService.get().state.value.status == NowPlayingStatus.PLAYING
+                                },
+                            ) {
                                 WholphinTheme(
                                     true,
                                     appThemeColors = appPreferences.interfacePreferences.appThemeColors,

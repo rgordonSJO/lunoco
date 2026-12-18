@@ -1,6 +1,8 @@
 // Modified by Lunoco contributors. Phase 38C changes incorporated into this release source on 2026-11-22.
 package com.github.damontecres.wholphin.ui.main
 
+import android.animation.ValueAnimator
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -26,7 +28,11 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import org.jellyfin.sdk.model.api.BaseItemDto
 
-internal data class SpotlightFrame(val movie: BaseItemDto?, val painter: Painter?, val ready: Boolean = false)
+internal data class SpotlightFrame(
+    val movie: BaseItemDto?,
+    val painter: Painter?,
+    val ready: Boolean = false,
+)
 
 // Null uses the existing shared loader/cache. Tests can supply a controlled loader without network.
 internal val LocalSpotlightImageLoader = staticCompositionLocalOf<ImageLoader?> { null }
@@ -49,13 +55,10 @@ internal fun rememberSpotlightFrame(
         // Activating a control can cancel an unseen pending page. Reuse the complete visible
         // frame, including a resolved fallback, without another cache lookup or network request.
         if (value.ready && value.movie == movie) return@produceState
-        val painter = request.let {
-            (loader.execute(it) as? SuccessResult)?.image
-                // A wrongly tagged portrait is not a cinematic backdrop. Keep the existing fallback.
-                ?.takeIf { image -> image.height > 0 && image.width >= image.height }
-                ?.asPainter(context)
-        }
-        value = SpotlightFrame(movie, painter, ready = true)
+        val image = (loader.execute(request) as? SuccessResult)?.image
+            // A wrongly tagged portrait is not a cinematic backdrop. Keep the existing fallback.
+            ?.takeIf { it.height > 0 && it.width >= it.height }
+        value = SpotlightFrame(movie, image?.asPainter(context), ready = true)
     }
 }
 
@@ -89,7 +92,8 @@ internal fun SpotlightArtwork(
     val opacity = remember(target) { Animatable(if (outgoing == null) 1f else 0f) }
     LaunchedEffect(target) {
         if (outgoing != null) {
-            opacity.animateTo(1f, tween(180))
+            if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) opacity.snapTo(1f)
+            else opacity.animateTo(1f, tween(180))
             settled = target
         }
     }

@@ -38,12 +38,14 @@ class LunocoUpdateCheckerTest {
     private val requests = AtomicInteger()
     private var code = 200
     private var timeout = false
+    private var nextRelease = false
     private var hold: CountDownLatch? = null
     private var entered: CountDownLatch? = null
     private var apkBody: (() -> ResponseBody)? = null
     private val bytes = ByteArray(65536) { (it % 251).toByte() }
     private fun hash(value: ByteArray) = MessageDigest.getInstance("SHA-256").digest(value).joinToString("") { "%02x".format(it) }
     private val apkUrl = LunocoReleaseProtocol.assetUrl("v1.1.0", "Lunoco.apk")
+    private lateinit var client: OkHttpClient
     private fun metadata() = LunocoUpdateMetadata("v1.1.0", "1.1.0", 11, context.packageName,
         hash(bytes), bytes.size.toLong(), apkUrl, 10)
     private fun release() = Release(com.github.damontecres.wholphin.util.Version.fromString("1.1.0"),
@@ -55,19 +57,23 @@ class LunocoUpdateCheckerTest {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         info.versionName = "1.0.0"; info.versionCode = 10
         shadowOf(context.packageManager).installPackage(info)
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        client = OkHttpClient.Builder().addInterceptor { chain ->
             requests.incrementAndGet()
             if (timeout) throw SocketTimeoutException("Controlled timeout")
             val request = chain.request()
             val isApi = request.url.toString() == LunocoReleaseProtocol.API
+            val version = if (nextRelease) "1.2.0" else "1.1.0"
+            val tag = "v$version"
+            val releaseId = if (nextRelease) 11 else 10
+            val versionCode = if (nextRelease) 12 else 11
             if (isApi) { entered?.countDown(); check(hold?.await(5, TimeUnit.SECONDS) != false) }
             val body = when {
-                isApi -> """{"id":10,"tag_name":"v1.1.0","draft":false,"prerelease":false,"body":"Release notes","assets":[
-                    {"name":"Lunoco.apk","state":"uploaded","size":65536,"digest":"sha256:${hash(bytes)}","browser_download_url":"$apkUrl"},
-                    {"name":"Lunoco-update.json","state":"uploaded","size":300,"browser_download_url":"${LunocoReleaseProtocol.assetUrl("v1.1.0", "Lunoco-update.json")}"}]}"""
+                isApi -> """{"id":$releaseId,"tag_name":"$tag","draft":false,"prerelease":false,"body":"Release notes","assets":[
+                    {"name":"Lunoco.apk","state":"uploaded","size":65536,"digest":"sha256:${hash(bytes)}","browser_download_url":"${LunocoReleaseProtocol.assetUrl(tag, "Lunoco.apk")}"},
+                    {"name":"Lunoco-update.json","state":"uploaded","size":300,"browser_download_url":"${LunocoReleaseProtocol.assetUrl(tag, "Lunoco-update.json")}"}]}"""
                     .toResponseBody("application/json".toMediaType())
                 request.url.encodedPath.endsWith(".json") ->
-                    """{"schema":1,"packageName":"${context.packageName}","versionName":"1.1.0","versionCode":11,"sha256":"${hash(bytes)}"}"""
+                    """{"schema":1,"packageName":"${context.packageName}","versionName":"$version","versionCode":$versionCode,"sha256":"${hash(bytes)}"}"""
                         .toResponseBody("application/json".toMediaType())
                 else -> apkBody?.invoke() ?: bytes.toResponseBody("application/vnd.android.package-archive".toMediaType())
             }
@@ -169,6 +175,30 @@ class LunocoUpdateCheckerTest {
         checker.checkForUpdates(true)
         assertNotNull(checker.state.value.release)
     }
+    @Test fun deferralSurvivesARecreatedUpdaterAndManualChecksStillWork() = runBlocking<Unit> {
+        checker.checkForUpdates(false)
+        val offer = requireNotNull(checker.state.value.release?.update)
+        checker.defer(offer)
+        val preferences = context.getSharedPreferences("lunoco_updates", 0)
+        assertEquals(offer.releaseId, preferences.getLong("deferred_release_id", 0))
+        preferences.edit().putLong("next_check", 0).commit()
+        val restarted = spyk(UpdateChecker(context, client))
+        every { restarted.stableBuild() } returns true
+        every { restarted.storeManaged() } returns false
+        restarted.checkForUpdates(false)
+        assertNull(restarted.state.value.release)
+        assertFalse(restarted.wasDeferred(offer.copy(releaseId = 11, versionCode = 12)))
+        restarted.checkForUpdates(true)
+        assertEquals(offer, restarted.state.value.release?.update)
+        assertTrue(restarted.state.value.manual)
+
+        nextRelease = true
+        preferences.edit().putLong("next_check", 0).commit()
+        restarted.checkForUpdates(false)
+        assertEquals(12L, restarted.state.value.release?.update?.versionCode)
+        assertFalse(restarted.state.value.manual)
+    }
+
     @Test fun developmentBuildNeverDownloadsOrAdvertisesAnOlderPublicBuild() = runBlocking<Unit> {
         every { checker.stableBuild() } returns false
         checker.checkForUpdates(false)

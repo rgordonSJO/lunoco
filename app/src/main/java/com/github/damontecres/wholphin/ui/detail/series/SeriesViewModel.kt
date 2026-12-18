@@ -119,6 +119,15 @@ class SeriesViewModel
         private val _state = MutableStateFlow(SeriesState())
         val state: StateFlow<SeriesState> = _state
 
+        private val fromRecentlyAdded = seriesPageType == SeriesPageType.DETAILS && seasonEpisodeIds != null
+        private val recentEntrySession = serverRepository.current.value
+        private val recentEntryBaseUrl = api.baseUrl
+        private val canUseRecentEntry
+            get() = !fromRecentlyAdded || (
+                recentEntrySession != null && serverRepository.current.value === recentEntrySession &&
+                    api.baseUrl == recentEntryBaseUrl
+            )
+
         val position = MutableStateFlow(SeriesOverviewPosition(0, 0))
 
         init {
@@ -227,8 +236,10 @@ class SeriesViewModel
                 if (seriesPageType == SeriesPageType.DETAILS) {
                     if (seasons.isNotEmpty()) {
                         viewModelScope.launchIO {
+                            if (!canUseRecentEntry) return@launchIO
                             val selected = try {
-                                serverRepository.currentUser?.id?.let { userId ->
+                                val entryUser = if (fromRecentlyAdded) recentEntrySession?.user else serverRepository.currentUser
+                                entryUser?.id?.let { userId ->
                                     if (seasonEpisodeIds != null) {
                                         loadRecentSeriesEpisodes(api, userId, seriesId, seasons, seasonEpisodeIds, viewModelScope)
                                     } else {
@@ -250,7 +261,9 @@ class SeriesViewModel
                                 Timber.w(ex, "Could not load the series episode browser for %s", seriesId)
                                 null
                             }
-                            _state.update { it.copy(recentEpisodes = selected, recentEpisodeLoading = false) }
+                            if (canUseRecentEntry) {
+                                _state.update { it.copy(recentEpisodes = selected, recentEpisodeLoading = false) }
+                            }
                         }
                     }
                     viewModelScope.launchIO {
@@ -434,8 +447,8 @@ class SeriesViewModel
 
         fun selectRecentSeason(season: BaseItem, index: Int) {
             val current = _state.value
-            if (current.recentEpisodeLoading || current.recentEpisodes?.season?.id == season.id) return
-            val userId = serverRepository.currentUser?.id ?: return
+            if (!canUseRecentEntry || current.recentEpisodeLoading || current.recentEpisodes?.season?.id == season.id) return
+            val userId = (if (fromRecentlyAdded) recentEntrySession?.user else serverRepository.currentUser)?.id ?: return
             current.recentEpisodes?.let { recentSeasonCache[it.season.id] = it }
             recentSeasonCache[season.id]?.let { cached ->
                 _state.update { it.copy(recentEpisodes = cached, recentSeasonFailed = false) }
@@ -446,10 +459,12 @@ class SeriesViewModel
             recentSeasonJob = viewModelScope.launch {
                 try {
                     val loaded = withContext(WholphinDispatchers.IO) {
-                        loadRecentBrowserSeason(api, userId, seriesId, season, index, viewModelScope)
+                        loadRecentBrowserSeason(api, userId, seriesId, season, index, viewModelScope, resolveStart = fromRecentlyAdded)
                     }
-                    recentSeasonCache[season.id] = loaded
-                    _state.update { it.copy(recentEpisodes = loaded, recentEpisodeLoading = false) }
+                    if (canUseRecentEntry) {
+                        recentSeasonCache[season.id] = loaded
+                        _state.update { it.copy(recentEpisodes = loaded, recentEpisodeLoading = false) }
+                    }
                 } catch (ex: CancellationException) {
                     throw ex
                 } catch (ex: Exception) {
@@ -457,6 +472,32 @@ class SeriesViewModel
                     _state.update { it.copy(recentEpisodeLoading = false, recentSeasonFailed = true) }
                 }
             }
+        }
+
+        fun selectRecentPlaybackEpisode(index: Int, episode: BaseItem) {
+            if (!fromRecentlyAdded || !canUseRecentEntry) return
+            _state.update { current ->
+                val selection = current.recentEpisodes
+                if (selection != null && !current.recentEpisodeLoading && !current.recentSeasonFailed &&
+                    isPlayableSeasonEpisode(episode, seriesId, selection.season) && selection.episodeId != episode.id
+                ) {
+                    current.copy(recentEpisodes = selection.selectEpisode(index, episode))
+                } else {
+                    current
+                }
+            }
+        }
+
+        fun playRecentEpisode(episode: BaseItem) {
+            if (!canUseRecentEntry) return
+            if (fromRecentlyAdded) {
+                val current = state.value
+                val season = current.recentEpisodes?.season ?: return
+                if (current.recentEpisodeLoading || current.recentSeasonFailed ||
+                    !isPlayableSeasonEpisode(episode, seriesId, season)
+                ) return
+            }
+            navigateTo(Destination.Playback(episode))
         }
 
         fun loadEpisodes(

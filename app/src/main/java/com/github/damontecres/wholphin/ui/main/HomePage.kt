@@ -28,7 +28,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -97,6 +96,8 @@ import com.github.damontecres.wholphin.ui.data.ItemDetailsDialog
 import com.github.damontecres.wholphin.ui.data.ItemDetailsDialogInfo
 import com.github.damontecres.wholphin.ui.data.RowColumn
 import com.github.damontecres.wholphin.ui.detail.PlaylistDialog
+import com.github.damontecres.wholphin.ui.detail.episode.EpisodeSynopsisDialog
+import com.github.damontecres.wholphin.ui.detail.episode.episodeSelect
 import com.github.damontecres.wholphin.ui.indexOfFirstOrNull
 import com.github.damontecres.wholphin.ui.isNotNullOrBlank
 import com.github.damontecres.wholphin.ui.discovery.MovieExploreViewModel
@@ -189,6 +190,7 @@ fun HomePage(
             var showContextMenu by remember { mutableStateOf<ContextMenu?>(null) }
             var showPlaylistDialog by remember { mutableStateOf<UUID?>(null) }
             var overviewDialog by remember { mutableStateOf<ItemDetailsDialogInfo?>(null) }
+            var synopsisEpisode by remember { mutableStateOf<BaseItem?>(null) }
 
             val playlistState by playlistViewModel.playlistState.collectAsState()
             var position by rememberPosition()
@@ -201,8 +203,9 @@ fun HomePage(
                 remember {
                     { clickedPosition: RowColumn, item: BaseItem ->
                         position = clickedPosition
-                        if (currentHomePrefs.clickToPlay &&
-                            currentHomeRows.getOrNull(clickedPosition.row)?.isContinueWatchingNextUp == true
+                        val row = currentHomeRows.getOrNull(clickedPosition.row)
+                        if (isContinueWatchingEpisode((row as? HomeRowLoadingState.Success)?.rowType, item) ||
+                            (currentHomePrefs.clickToPlay && row.isContinueWatchingNextUp)
                         ) {
                             viewModel.navigationManager.navigateTo(Destination.Playback(item))
                         } else {
@@ -225,7 +228,7 @@ fun HomePage(
                             row?.rowType is HomeRowConfig.NextUp || row?.rowType is HomeRowConfig.ContinueWatchingCombined
                         showContextMenu =
                             ContextMenu.ForBaseItem(
-                                fromLongClick = true,
+                                fromLongClick = !isContinueWatchingEpisode(row?.rowType, item),
                                 item = item,
                                 chosenStreams = null,
                                 showGoTo = true,
@@ -242,6 +245,15 @@ fun HomePage(
                                         navigateTo = viewModel.navigationManager::navigateTo,
                                         onClickWatch = viewModel::setWatched,
                                         onClickFavorite = viewModel::setFavorite,
+                                        onClickGoTo = { selected ->
+                                            viewModel.navigationManager.navigateTo(
+                                                if (isContinueWatchingEpisode(row?.rowType, selected)) {
+                                                    Destination.MediaItem(selected)
+                                                } else {
+                                                    selected.destination()
+                                                },
+                                            )
+                                        },
                                         onClickAddPlaylist = { itemId ->
                                             playlistViewModel.loadPlaylists()
                                             showPlaylistDialog = itemId
@@ -259,6 +271,7 @@ fun HomePage(
                                         onShowOverview = {
                                             overviewDialog = ItemDetailsDialogInfo(it)
                                         },
+                                        onShowSynopsis = { synopsisEpisode = it },
                                         onClearChosenStreams = {},
                                         onClickRemoveFromNextUp = viewModel::removeFromNextUp,
                                     ),
@@ -329,6 +342,7 @@ fun HomePage(
                 headerComposable = {},
                 modifier = modifier,
             )
+            synopsisEpisode?.let { EpisodeSynopsisDialog(it) { synopsisEpisode = null } }
             overviewDialog?.let { info ->
                 ItemDetailsDialog(
                     info = info,
@@ -365,6 +379,11 @@ fun HomePage(
         }
     }
 }
+
+internal fun isContinueWatchingEpisode(row: HomeRowConfig?, item: BaseItem?): Boolean =
+    item?.type == BaseItemKind.EPISODE &&
+        (row is HomeRowConfig.ContinueWatching ||
+            (row is HomeRowConfig.ContinueWatchingCombined && item.resumeMs > 0L))
 
 val HomeRowLoadingState?.isContinueWatchingNextUp: Boolean
     get() =
@@ -421,13 +440,7 @@ fun HomePageContent(
     val spotlightFocus = remember { FocusRequester() }
     val navigationInset = LocalHomeNavigationInset.current
     val navigationInsetPx = with(LocalDensity.current) { navigationInset.toPx() }
-    // Read the threshold only in draw: pixel scrolling cannot recompose navigation or rows.
-    val navigationBacking = remember(listState) {
-        derivedStateOf(structuralEqualityPolicy()) {
-            homeNavigationBackdropRequired(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
-        }
-    }
-    if (jellyLuHome) BindHomeNavigationScroll(navigationBacking)
+    val spotlightScrollOffset = remember(listState) { { listState.firstVisibleItemScrollOffset } }
     val spotlightVisible = remember(listState, navigationInsetPx) {
         derivedStateOf {
             val layout = listState.layoutInfo
@@ -644,13 +657,16 @@ fun HomePageContent(
             val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
             CompositionLocalProvider(
                 LocalBringIntoViewSpec provides
-                    if (jellyLuHome) remember(density, navigationInsetPx) {
-                        JellyLuHomeBringIntoViewSpec(spaceAbovePx, spaceAbovePx + navigationInsetPx)
+                    if (jellyLuHome) remember(density, navigationInsetPx, firstMediaRow) {
+                        JellyLuHomeBringIntoViewSpec(spaceAbovePx, spaceAbovePx + navigationInsetPx) {
+                            navigationInsetPx > 0f && firstMediaRow >= 0 && currentSpotlightAvailable &&
+                                currentPosition().row == firstMediaRow
+                        }
                     } else ScrollToTopBringIntoViewSpec(spaceAbovePx),
             ) {
                 LazyColumn(
                     state = listState,
-                    verticalArrangement = Arrangement.spacedBy(if (jellyLuHome) 10.dp else 0.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (jellyLuHome) HomeCinematic.ShelfGap else 0.dp),
                     contentPadding =
                         PaddingValues(
                             top = if (jellyLuHome && (spotlightContent == null ||
@@ -669,6 +685,7 @@ fun HomePageContent(
                             }
                             Box(Modifier.onPlaced { spotlightPlaced = true }) {
                                 CompositionLocalProvider(LocalSpotlightReveal provides revealSpotlight,
+                                    LocalSpotlightScrollOffset provides spotlightScrollOffset,
                                     LocalHomeResetGeneration provides resetGeneration,
                                     LocalSpotlightVisibility provides spotlightVisible) {
                                     spotlightContent(spotlightFocus, rowFocusRequesters.getOrNull(firstMediaRow))
@@ -838,6 +855,11 @@ fun HomePageContent(
                                                             }
                                                         }
                                                     }
+                                                val selectionKeys = if (isContinueWatchingEpisode(row.rowType, item)) {
+                                                    Modifier.episodeSelect(onPlay = onClick, onOptions = onLongClick)
+                                                } else {
+                                                    Modifier
+                                                }
                                                 if (row.presentationKey?.startsWith("lunoco_discovery:") == true &&
                                                     item != null && discoveryCard != null) {
                                                     discoveryCard(item, cardModifier.onFocusChanged { onFocus(it.isFocused) }, onClick)
@@ -856,6 +878,7 @@ fun HomePageContent(
                                                                     railFocus?.let { up = it }
                                                                 }
                                                             }
+                                                            .then(selectionKeys)
                                                             .onKeyEvent { onKey(it) },
                                                 )
                                             },

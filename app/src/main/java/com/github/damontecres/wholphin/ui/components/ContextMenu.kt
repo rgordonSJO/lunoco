@@ -25,6 +25,7 @@ import com.github.damontecres.wholphin.data.model.BaseItem
 import com.github.damontecres.wholphin.data.model.ItemPlayback
 import com.github.damontecres.wholphin.data.model.Person
 import com.github.damontecres.wholphin.preferences.PlayerBackend
+import com.github.damontecres.wholphin.ui.detail.episode.plainEpisodeSynopsis
 import com.github.damontecres.wholphin.ui.letNotEmpty
 import com.github.damontecres.wholphin.ui.nav.Destination
 import com.github.damontecres.wholphin.util.supportedPlayableTypes
@@ -50,6 +51,7 @@ sealed interface ContextMenu {
         val canRemoveNextUp: Boolean,
         val actions: ContextMenuActions,
         val showRemoveFromPlaylist: Boolean = false,
+        val showGoToSeries: Boolean = true,
     ) : ContextMenu
 
     data class ForPerson(
@@ -96,6 +98,7 @@ data class ContextMenuActions(
     val onClickRemoveFromNextUp: (BaseItem) -> Unit = {},
     val onClickAddToQueue: (BaseItem) -> Unit = {},
     val onRemoveFromPlaylist: (Int, UUID) -> Unit = { _, _ -> },
+    val onShowSynopsis: ((BaseItem) -> Unit)? = null,
 )
 
 data class PersonContextActions(
@@ -195,6 +198,11 @@ fun ContextMenu(
 ) {
     val item = contextMenu.item
     val chosenStreams = contextMenu.chosenStreams
+    val title = if (item.type == BaseItemKind.EPISODE && actions.onShowSynopsis != null) {
+        item.subtitle?.takeIf(String::isNotBlank) ?: item.title
+    } else {
+        item.title
+    }
     val resources = LocalResources.current
     var chooseVersion by remember { mutableStateOf<DialogParams?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -271,11 +279,12 @@ fun ContextMenu(
         }
     DialogPopup(
         showDialog = true,
-        title = item.title ?: "",
+        title = title.orEmpty(),
         dialogItems = dialogItems,
         onDismissRequest = onDismissRequest,
         dismissOnClick = false,
         waitToLoad = contextMenu.fromLongClick,
+        episodeGlass = item.type == BaseItemKind.EPISODE,
     )
     if (chooseVersion != null) {
         chooseVersion?.let { params ->
@@ -346,8 +355,32 @@ private fun buildContextMenuItems(
     onClickPlayWith: () -> Unit,
 ): List<DialogItem> =
     buildList {
-        // Songs should not show Go to
-        if (contextMenu.showGoTo && item.type != BaseItemKind.AUDIO) {
+        val episodeActions = item.type == BaseItemKind.EPISODE
+
+        fun addWatchedAndFavorite() {
+            add(
+                DialogItem(
+                    text = if (watched) R.string.mark_unwatched else R.string.mark_watched,
+                    iconStringRes = if (watched) R.string.fa_eye else R.string.fa_eye_slash,
+                    dismissOnClick = true,
+                ) {
+                    actions.onClickWatch.invoke(item.id, !watched)
+                },
+            )
+            add(
+                DialogItem(
+                    text = if (favorite) R.string.remove_favorite else R.string.add_favorite,
+                    iconStringRes = R.string.fa_heart,
+                    iconColor = if (favorite) Color.Red else Color.Unspecified,
+                    dismissOnClick = true,
+                ) {
+                    actions.onClickFavorite.invoke(item.id, !favorite)
+                },
+            )
+        }
+
+        fun addGoTo() {
+            if (!contextMenu.showGoTo || item.type == BaseItemKind.AUDIO) return
             add(
                 DialogItem(
                     resources.getString(R.string.go_to),
@@ -358,6 +391,9 @@ private fun buildContextMenuItems(
                 },
             )
         }
+
+        var restart: DialogItem? = null
+        if (!episodeActions) addGoTo()
         if (item.type in supportedPlayableTypes) {
             if (item.playbackPosition > Duration.ZERO) {
                 add(
@@ -374,20 +410,13 @@ private fun buildContextMenuItems(
                         )
                     },
                 )
-                add(
-                    DialogItem(
-                        resources.getString(R.string.restart),
-                        Icons.Default.Refresh,
-                        dismissOnClick = true,
-                    ) {
-                        actions.navigateTo(
-                            Destination.Playback(
-                                item.id,
-                                0L,
-                            ),
-                        )
-                    },
-                )
+                restart = DialogItem(
+                    resources.getString(R.string.restart),
+                    Icons.Default.Refresh,
+                    dismissOnClick = true,
+                ) {
+                    actions.navigateTo(Destination.Playback(item.id, 0L))
+                }
             } else {
                 add(
                     DialogItem(
@@ -404,6 +433,23 @@ private fun buildContextMenuItems(
                     },
                 )
             }
+        }
+        if (!episodeActions) restart?.let { add(it) }
+        if (episodeActions) {
+            actions.onShowSynopsis?.let { showSynopsis ->
+                if (plainEpisodeSynopsis(item.data.overview) != null) {
+                    add(
+                        DialogItem(
+                            text = resources.getString(R.string.episode_full_synopsis),
+                            icon = Icons.Default.Info,
+                            dismissOnClick = true,
+                        ) { showSynopsis(item) },
+                    )
+                }
+            }
+            restart?.let { add(it) }
+            addWatchedAndFavorite()
+            addGoTo()
         }
         if (item.type in supportedShufflableTypes) {
             add(
@@ -539,25 +585,7 @@ private fun buildContextMenuItems(
                 },
             )
         }
-        add(
-            DialogItem(
-                text = if (watched) R.string.mark_unwatched else R.string.mark_watched,
-                iconStringRes = if (watched) R.string.fa_eye else R.string.fa_eye_slash,
-                dismissOnClick = true,
-            ) {
-                actions.onClickWatch.invoke(item.id, !watched)
-            },
-        )
-        add(
-            DialogItem(
-                text = if (favorite) R.string.remove_favorite else R.string.add_favorite,
-                iconStringRes = R.string.fa_heart,
-                iconColor = if (favorite) Color.Red else Color.Unspecified,
-                dismissOnClick = true,
-            ) {
-                actions.onClickFavorite.invoke(item.id, !favorite)
-            },
-        )
+        if (!episodeActions) addWatchedAndFavorite()
         item.data.albumId?.let { albumId ->
             add(
                 DialogItem(
@@ -592,7 +620,7 @@ private fun buildContextMenuItems(
                 },
             )
         }
-        seriesId?.let {
+        seriesId?.takeIf { contextMenu.showGoToSeries }?.let {
             add(
                 DialogItem(
                     resources.getString(R.string.go_to_series),

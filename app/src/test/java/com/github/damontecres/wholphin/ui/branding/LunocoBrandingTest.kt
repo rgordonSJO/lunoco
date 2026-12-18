@@ -30,7 +30,11 @@ class LunocoBrandingTest {
         assertEquals("Lunoco · Settings", context.getString(R.string.jellylu_settings_title, "Settings"))
         assertEquals("Lunoco · version", context.getString(R.string.jellylu_version_summary, "version"))
         // Upstream attribution is retained rather than presented as our app identity.
-        assertEquals("Based on Wholphin. Made for Jellyfin.", context.getString(R.string.jellylu_attribution))
+        assertEquals(
+            "Lunoco is a modified fork of Wholphin by damontecres and contributors. " +
+                "The project includes the GNU General Public License, version 2.",
+            context.getString(R.string.jellylu_attribution),
+        )
     }
 
     @Test fun localizedPresetsAndUpdateMessagesDoNotRestoreTheOldBrand() {
@@ -65,6 +69,15 @@ class LunocoBrandingTest {
             val image = bitmap(id)
             assertEquals(0, image.getPixel(0, 0).ushr(24))
             assertEquals(0, image.getPixel(image.width - 1, image.height - 1).ushr(24))
+        }
+    }
+
+    @Test fun wordmarkCountersRetainTransparentCentersAndIvoryStrokes() {
+        val wordmark = bitmap(R.drawable.lunoco_wordmark)
+        for (x in listOf(307, 405)) {
+            assertEquals(0, wordmark.getPixel(x, 70).ushr(24))
+            assertEquals(255, wordmark.getPixel(x, 50).ushr(24))
+            assertEquals(255, wordmark.getPixel(x, 87).ushr(24))
         }
     }
 

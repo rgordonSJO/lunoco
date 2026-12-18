@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -46,11 +47,20 @@ import com.github.damontecres.wholphin.data.model.BaseItem
 import com.github.damontecres.wholphin.data.model.HomeRowConfig
 import com.github.damontecres.wholphin.data.model.Person
 import com.github.damontecres.wholphin.ui.main.resolveRecentSeriesEntry
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import com.github.damontecres.wholphin.ui.nav.Destination
 import com.github.damontecres.wholphin.ui.nav.LunocoTopNavigation
 import com.github.damontecres.wholphin.preferences.AppPreferences
 import com.github.damontecres.wholphin.preferences.UserPreferences
+import com.github.damontecres.wholphin.preferences.updateInterfacePreferences
 import com.github.damontecres.wholphin.services.ImageUrlService
 import com.github.damontecres.wholphin.test.TestActivity
 import com.github.damontecres.wholphin.ui.LocalImageUrlService
@@ -72,7 +82,7 @@ import java.util.UUID
 @Config(application = HiltTestApplication::class, sdk = [34], qualifiers = "w960dp-h540dp-land-xhdpi")
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, coil3.annotation.DelicateCoilApi::class)
 class RecentSeriesFocusUiTest {
     @get:Rule(order = 0) val hilt = HiltAndroidRule(this)
     @get:Rule(order = 1) val registration = object : TestWatcher() {
@@ -84,9 +94,17 @@ class RecentSeriesFocusUiTest {
         }
     }
     @get:Rule(order = 2) val compose = createAndroidComposeRule<TestActivity>()
+    private var previousImageLoader: ImageLoader? = null
+    private var fixtureImageLoader: ImageLoader? = null
+
     @Before fun setup() { hilt.inject() }
+
+    @After fun restoreImageLoader() {
+        previousImageLoader?.let { SingletonImageLoader.setUnsafe(it) }
+        fixtureImageLoader?.shutdown()
+    }
     private val series = BaseItem(BaseItemDto(id = UUID(1, 1), type = BaseItemKind.SERIES, name = "A series"))
-    private val seasons = List(36) { BaseItem(BaseItemDto(id = UUID(2, it.toLong()), type = BaseItemKind.SEASON,
+    private val seasons = List(54) { BaseItem(BaseItemDto(id = UUID(2, it.toLong()), type = BaseItemKind.SEASON,
         indexNumber = it, name = "Season $it")) }
     private val episodes = List(28) { BaseItem(BaseItemDto(id = UUID(3, it.toLong() + 1),
         type = BaseItemKind.EPISODE, name = "Episode ${it + 1}", indexNumber = it + 1,
@@ -98,10 +116,14 @@ class RecentSeriesFocusUiTest {
     private var loading by mutableStateOf(false)
     private var favorite by mutableStateOf(false)
     private val clicked = mutableListOf<UUID>()
+    private val routedPlayback = mutableListOf<Destination.Playback>()
+    private val openedOptions = mutableListOf<UUID>()
     private val seriesActions = mutableListOf<String>()
     private var currentSeries by mutableStateOf(series)
     private var seriesVisible by mutableStateOf(true)
     private var openDetailsOnEpisode = false
+    private var seriesEntry by mutableIntStateOf(0)
+    private var destinationPlaceholder = "Episode details"
     private fun render(
         target: Boolean = true,
         delayed: Boolean = false,
@@ -109,25 +131,37 @@ class RecentSeriesFocusUiTest {
         seasonCount: Int = 4,
         chrome: Boolean = false,
         optionalActions: Boolean = false,
+        renderEpisodeMenu: Boolean = false,
+        enterRail: Boolean = target && !delayed,
+        seriesLogoUrl: String? = null,
+        entryEpisode: BaseItem? = null,
     ) {
         val routeTarget = if (library == null) {
             if (target) selected.episodeId.toString() else null
         } else {
             (runBlocking {
-                resolveRecentSeriesEntry(HomeRowConfig.RecentlyAdded(library), episodes[selected.episodeIndex],
-                    { true }, { SeasonEpisodeIds(selected.season.id, selected.season.indexNumber, selected.episodeId, selected.episodeIndex + 1) })
+                val recent = entryEpisode ?: requireNotNull(selected.episodes[selected.episodeIndex])
+                resolveRecentSeriesEntry(HomeRowConfig.RecentlyAdded(library), recent,
+                    { true }, { SeasonEpisodeIds(selected.season.id, selected.season.indexNumber, recent.id, recent.indexNumber) })
             } as Destination.MediaItem).recentEpisode?.episodeId?.toString()
         }
         selection = if (delayed) null else selected
         loading = delayed
         val images = mockk<ImageUrlService>(relaxed = true)
         every { images.getItemImageUrl(any<BaseItem>(), any(), any(), any(), any()) } returns null
+        if (seriesLogoUrl != null) {
+            every { images.getItemImageUrl(any<BaseItem>(), ImageType.LOGO, any(), any(), any()) } returns seriesLogoUrl
+        }
+        val appPreferences = AppPreferences.getDefaultInstance().updateInterfacePreferences {
+            showLogos = seriesLogoUrl != null
+        }
         compose.setContent {
             MaterialTheme(colorScheme = JellyLuThemeColors.darkScheme) {
                 CompositionLocalProvider(LocalImageUrlService provides images) {
                     val savedPages = rememberSaveableStateHolder()
+                    var menuEpisode by remember { mutableStateOf<BaseItem?>(null) }
                     if (seriesVisible) {
-                    savedPages.SaveableStateProvider("series-entry") {
+                    savedPages.SaveableStateProvider(seriesEntry) {
                     LunocoContentTheme {
                         Box(Modifier.fillMaxSize()) {
                             TestSeriesBackdrop()
@@ -148,14 +182,18 @@ class RecentSeriesFocusUiTest {
                                     .focusRestorer().focusGroup() else Modifier.fillMaxSize(),
                             ) {
                             SeriesDetailsContent(
-                        preferences = UserPreferences(AppPreferences.getDefaultInstance(), null),
+                        preferences = UserPreferences(appPreferences, null),
                         series = currentSeries, seasons = seasons.take(seasonCount), similar = emptyList(),
                         trailers = if (optionalActions) listOf(mockk(relaxed = true)) else emptyList(),
                         extras = emptyList(),
                         people = if (chrome) listOf(Person(UUID(8, 1), "Fixture Actor", "Role", PersonKind.ACTOR, null, false)) else emptyList(),
                         discovered = emptyList(), played = false,
                         favorite = favorite, canDelete = optionalActions, onClickItem = { _, _ -> }, onClickPerson = {},
-                        onLongClickItem = { _, _ -> }, overviewOnClick = { seriesActions += "overview" },
+                        onLongClickItem = { _, item ->
+                            openedOptions += item.id
+                            if (renderEpisodeMenu) menuEpisode = item
+                        },
+                        overviewOnClick = { seriesActions += "overview" },
                         playOnClick = { seriesActions += if (it) "shuffle" else "play" },
                         watchOnClick = { seriesActions += "watched" }, favoriteOnClick = { seriesActions += "favorite" },
                         trailerOnClick = { seriesActions += "trailer" }, onClickExtra = { _, _ -> },
@@ -172,19 +210,67 @@ class RecentSeriesFocusUiTest {
                                 season, index, seasonEpisodes, 0, seasonEpisodes.firstOrNull()?.id,
                             )
                         },
-                        onClickRecentEpisode = { clicked += it.id; if (openDetailsOnEpisode) seriesVisible = false },
+                        onRecentEpisodeSelected = { index, item ->
+                            if (entryEpisode != null && !loading) {
+                                selection = selection?.selectEpisode(index, item)
+                            }
+                        },
+                        onClickRecentEpisode = {
+                            val destination = Destination.Playback(it)
+                            routedPlayback += destination
+                            clicked += destination.itemId
+                            if (openDetailsOnEpisode) seriesVisible = false
+                        },
                         modifier = Modifier.fillMaxSize(),
                             )
                             }
                         }
                     }
                     }
-                    } else Text("Episode details")
+                    } else Text(destinationPlaceholder)
+                    menuEpisode?.let { item ->
+                        val menuActions = remember(item.id) {
+                            ContextMenuActions(
+                                navigateTo = { if (it is Destination.Playback) clicked += it.itemId },
+                                onShowOverview = {}, onClickWatch = { _, _ -> }, onClickFavorite = { _, _ -> },
+                                onClickAddPlaylist = {}, onSendMediaInfo = {}, onDeleteItem = {},
+                                onChooseVersion = { _, _ -> }, onChooseTracks = {}, onClearChosenStreams = {},
+                                onShowSynopsis = {},
+                            )
+                        }
+                        com.github.damontecres.wholphin.ui.components.ContextMenuDialog(
+                            onDismissRequest = { menuEpisode = null },
+                            contextMenu = com.github.damontecres.wholphin.ui.components.ContextMenu.ForBaseItem(
+                                fromLongClick = false, item = item, chosenStreams = null,
+                                showGoTo = false, showStreamChoices = false, canDelete = false,
+                                canRemoveContinueWatching = false, canRemoveNextUp = false,
+                                actions = menuActions,
+                            ),
+                            getMediaSource = null,
+                            preferredSubtitleLanguage = null,
+                        )
+                    }
                 }
             }
         }
         compose.waitForIdle()
+        if (enterRail) {
+            assertHeaderAtTop()
+            enterEpisodeRail()
+        }
     }
+
+    private fun seriesScroll(): Float =
+        compose.onNodeWithTag("series-details-list").fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+    private fun assertHeaderAtTop() {
+        compose.onNodeWithText("Play").assertIsDisplayed().assertIsFocused()
+        assertEquals("Series page must stay at its absolute top", 0f, seriesScroll(), 0f)
+    }
+
+    private fun enterEpisodeRail() = sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_DOWN)
+
     private fun sendRemoteKey(code: Int) {
         compose.runOnIdle {
             val downTime = SystemClock.uptimeMillis()
@@ -314,14 +400,118 @@ class RecentSeriesFocusUiTest {
         assertTrue(clicked.isEmpty())
     }
 
-    @Test fun targetTakesFocusOnlyAfterDelayedEpisodesAreReady() {
+    @Test fun delayedTargetRemainsSelectedWithoutScrollingTheHeader() {
         render(delayed = true)
-        compose.onNodeWithText("Play").assertIsFocused()
+        assertHeaderAtTop()
         compose.runOnIdle { selection = selected; loading = false }
-        episode(6).assertIsDisplayed().assertIsFocused()
+        assertHeaderAtTop()
+        episode(6).assertIsNotFocused()
         compose.runOnIdle { favorite = true }
-        episode(6).assertIsFocused()
+        assertHeaderAtTop()
+        enterEpisodeRail()
+        episode(6).assertIsDisplayed().assertIsFocused()
         assertTrue(clicked.isEmpty())
+    }
+
+    @Test fun seasonOneShowsTheSeriesHeaderBeforeFocusingItsExactEpisode() {
+        currentSeries = BaseItem(series.data.copy(
+            name = "The Garden Railway",
+            overview = "A volunteer crew restores an old railway and follows the stories along its route.",
+            productionYear = 1998,
+            genres = listOf("Documentary", "Travel"),
+        ))
+        val seasonEpisodes = episodes.map {
+            BaseItem(it.data.copy(parentIndexNumber = 1, seasonId = seasons[1].id))
+        }
+        selected = RecentSeriesEpisodes(seasons[1], 1, seasonEpisodes, 20, seasonEpisodes[20].id)
+        render(library = UUID(10, 1), chrome = true, enterRail = false)
+        assertHeaderAtTop()
+        compose.onNodeWithText("The Garden Railway").assertIsDisplayed()
+        compose.onNodeWithTag("series-overview").assertIsDisplayed()
+        assertTrue(clicked.isEmpty())
+        capture("recent-header-first")
+        enterEpisodeRail()
+        episode(20).assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithTag("series-episode-title").assertTextEquals("S1 E21 — Episode 21")
+        capture("recent-header-after-down")
+    }
+
+    @Test fun delayedSeason53AndLogoDoNotScrollToAnOffscreenEpisode() {
+        val allowLogo = CompletableDeferred<Unit>()
+        val logoRequested = AtomicBoolean(false)
+        val logoReturned = AtomicBoolean(false)
+        previousImageLoader = SingletonImageLoader.get(compose.activity)
+        val logo = Bitmap.createBitmap(128, 48, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.LTGRAY)
+        }
+        fixtureImageLoader = ImageLoader.Builder(compose.activity).components {
+            add(Fetcher.Factory<coil3.Uri> { _, _, _ ->
+                Fetcher {
+                    logoRequested.set(true)
+                    allowLogo.await()
+                    logoReturned.set(true)
+                    ImageFetchResult(logo.asImage(), false, DataSource.MEMORY)
+                }
+            })
+        }.build().also { SingletonImageLoader.setUnsafe(it) }
+        currentSeries = BaseItem(series.data.copy(imageTags = mapOf(ImageType.LOGO to "delayed-fixture")))
+
+        val lateSeason = seasons[53]
+        val lateEpisodes = List(120) { index ->
+            BaseItem(episodes[0].data.copy(
+                id = UUID(32, index.toLong() + 1), indexNumber = index + 1,
+                name = "Late chapter ${index + 1}", parentIndexNumber = 53, seasonId = lateSeason.id,
+            ))
+        }
+        val target = requireNotNull(lateEpisodes.getOrNull(115))
+        selected = RecentSeriesEpisodes(lateSeason, 53, lateEpisodes, 115, target.id)
+        render(delayed = true, library = UUID(10, 1), seasonCount = seasons.size, chrome = true,
+            seriesLogoUrl = "fixture://series/delayed-logo")
+        compose.waitUntil(5_000) { logoRequested.get() }
+        assertHeaderAtTop()
+        compose.runOnIdle {
+            currentSeries = BaseItem(currentSeries.data.copy(overview = "The delayed series overview."))
+            selection = selected
+            loading = false
+        }
+        assertHeaderAtTop()
+        allowLogo.complete(Unit)
+        compose.waitUntil(5_000) { logoReturned.get() }
+        assertHeaderAtTop()
+        compose.onNodeWithText("Season 53", substring = true).assertIsDisplayed()
+        enterEpisodeRail()
+        compose.onNodeWithTag("recent-series-episode-${target.id}").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithTag("series-episode-title").assertTextEquals("S53 E116 — Late chapter 116")
+        assertTrue(clicked.isEmpty())
+    }
+
+    @Test fun aNewEntryAfterLeavingTheSeriesStartsAtTheHeaderAgain() {
+        render()
+        episode(6).performKeyInput { pressKey(Key.DirectionRight) }
+        episode(7).assertIsFocused()
+        compose.runOnIdle { seriesVisible = false }
+        compose.onNodeWithText("Episode details").assertExists()
+        compose.runOnIdle {
+            seriesEntry++
+            seriesVisible = true
+        }
+        assertHeaderAtTop()
+        enterEpisodeRail()
+        episode(6).assertIsDisplayed().assertIsFocused()
+    }
+
+    @Test fun returningFromPlaybackKeepsTheChosenCardAndVerticalScroll() {
+        openDetailsOnEpisode = true
+        destinationPlaceholder = "Playback"
+        render(chrome = true)
+        episode(6).performKeyInput { pressKey(Key.DirectionRight) }
+        val scrollBeforePlayback = seriesScroll()
+        episode(7).assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("Playback").assertExists()
+        compose.runOnIdle { seriesVisible = true }
+        episode(7).assertIsDisplayed().assertIsFocused()
+        assertEquals(scrollBeforePlayback, seriesScroll(), 0.01f)
+        assertEquals(listOf(episodes[7].id), clicked)
     }
 
     @Test fun differentSeriesDoesNotInheritActionFocus() {
@@ -347,11 +537,112 @@ class RecentSeriesFocusUiTest {
         assertEquals(listOf(episodes[7].id), clicked)
     }
 
-    private fun capture(name: String) {
+    private fun importedSeason(watchedThrough: Int = 0, resumeEpisode: Int? = null, count: Int = 10): List<BaseItem> {
+        currentSeries = BaseItem(series.data.copy(name = "Season playback fixture", overview = "Series overview."))
+        val season = seasons[4]
+        val result = (1..count).map { number ->
+            val item = episodes[number - 1]
+            val watched = number <= watchedThrough
+            BaseItem(item.data.copy(
+                parentIndexNumber = 4, seasonId = season.id,
+                dateCreated = java.time.LocalDateTime.of(2026, 1, number, 12, 0),
+                userData = UserItemDataDto(
+                    playbackPositionTicks = if (number == resumeEpisode) 1_200_000_000L else 0L,
+                    played = watched, playCount = if (watched) 1 else 0,
+                    isFavorite = false, key = "fixture-$number", itemId = item.id,
+                ),
+            ))
+        }
+        val target = runBlocking { requireNotNull(resolveRecentSeasonStart(series.id, season, result.size, result::get)) }
+        selected = RecentSeriesEpisodes(season, 4, result, target.index, target.value.id, target.value)
+        return result
+    }
+
+    @Test fun completeNewSeasonUsesEpisodeOneForPrimaryPlayAndDown() {
+        val imported = importedSeason()
+        render(library = UUID(10, 1), seasonCount = 5, chrome = true, enterRail = false, entryEpisode = imported.last())
+        assertHeaderAtTop()
+        compose.onNodeWithText("Season 4", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("series-episode-title").assertTextEquals("S4 E1 — Episode 1")
+        assertTrue(clicked.isEmpty())
+        capture("phase48l-imported-season-header")
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(imported.first().id), clicked)
+        assertTrue(seriesActions.isEmpty())
+        enterEpisodeRail()
+        episode(0).assertIsDisplayed().assertIsFocused()
+        capture("phase48l-imported-season-down")
+    }
+
+    @Test fun lateSeasonDataDoesNotAllowFinalePlaybackOrStealFocusThenResumesCorrectly() {
+        val imported = importedSeason(watchedThrough = 2, resumeEpisode = 5)
+        render(delayed = true, library = UUID(10, 1), seasonCount = 5, chrome = true, entryEpisode = imported.last())
+        assertHeaderAtTop()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue(clicked.isEmpty())
+        assertTrue(seriesActions.isEmpty())
+        compose.runOnIdle { selection = selected; loading = false }
+        assertHeaderAtTop()
+        compose.onNodeWithTag("series-episode-title").assertTextEquals("S4 E5 — Episode 5")
+        capture("phase48l-resume-header")
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(imported[4].id), clicked)
+        assertEquals(120_000L, routedPlayback.single().positionMs)
+        enterEpisodeRail()
+        episode(4).assertIsFocused()
+    }
+
+    @Test fun weeklyEpisodeUsesTheSameTargetInTheHeaderAndPlayerRoute() {
+        val imported = importedSeason(watchedThrough = 10, count = 11)
+        render(library = UUID(10, 1), seasonCount = 5, chrome = true, enterRail = false, entryEpisode = imported.last())
+        assertHeaderAtTop()
+        compose.onNodeWithTag("series-episode-title").assertTextEquals("S4 E11 — Episode 11")
+        capture("phase48l-weekly-header")
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(imported.last().id), clicked)
+        enterEpisodeRail()
+        episode(10).assertIsFocused()
+    }
+
+    @Test fun aManuallyFocusedEpisodeRemainsThePlaybackTargetAfterAnUnrelatedRefresh() {
+        val imported = importedSeason()
+        render(library = UUID(10, 1), seasonCount = 5, chrome = true, entryEpisode = imported.last())
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
+        episode(1).assertIsFocused()
+        compose.runOnIdle { favorite = true }
+        compose.onNodeWithTag("series-episode-title").assertTextEquals("S4 E2 — Episode 2")
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithTag("episode-browser-season").assertIsFocused()
+        repeat(2) { sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_LEFT) }
+        compose.onNodeWithText("Play").assertIsFocused()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(imported[1].id), clicked)
+        assertTrue(seriesActions.isEmpty())
+    }
+
+    @Test fun choosingAnotherSeasonReplacesTheRecentlyAddedPlaybackTarget() {
+        val imported = importedSeason()
+        render(library = UUID(10, 1), seasonCount = 5, chrome = true, entryEpisode = imported.last())
+        openPickerFromEpisode(0)
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_UP)
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        compose.onNodeWithText("Season 3", substring = true).assertIsDisplayed()
+        episode(0).assertIsFocused()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
+        episode(1).assertIsFocused()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithTag("episode-browser-season").assertIsFocused()
+        repeat(2) { sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_LEFT) }
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(episodes[1].id), clicked)
+        assertTrue(seriesActions.isEmpty())
+    }
+
+    private fun capture(name: String, width: Int = 1920, height: Int = 1080) {
         val image = compose.onRoot().captureToImage().asAndroidBitmap()
-        assertEquals("TV capture width", 1920, image.width)
-        assertEquals("TV capture height", 1080, image.height)
-        val output = File("build/reports/series-polish-46/$name.png")
+        assertEquals("TV capture width", width, image.width)
+        assertEquals("TV capture height", height, image.height)
+        val output = File("build/reports/tv-ui-47/$name.png")
         output.parentFile!!.mkdirs()
         output.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
     }
@@ -577,6 +868,140 @@ class RecentSeriesFocusUiTest {
         episode(7).assertIsFocused()
         val shortGeometry = node.getUnclippedBoundsInRoot()
         assertEquals(geometry.bottom, shortGeometry.bottom)
+    }
+
+    @Test fun legacySeasonFooterOffersOnlyTheEpisodeOptionsFallback() {
+        var optionsOpened = 0
+        compose.setContent {
+            MaterialTheme(colorScheme = JellyLuThemeColors.darkScheme) {
+                FocusedEpisodeFooter(onOptions = { optionsOpened++ })
+            }
+        }
+        compose.onNodeWithText("Play").assertDoesNotExist()
+        compose.onNodeWithText("Restart").assertDoesNotExist()
+        compose.onNode(hasText("Episode options") and hasClickAction())
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertEquals(1, optionsOpened) }
+    }
+
+    @Test fun heldRemoteSelectOpensOptionsExactlyOnceWithoutPlaying() {
+        render()
+        episode(6).assertIsFocused()
+        compose.runOnIdle {
+            val time = SystemClock.uptimeMillis()
+            fun dispatch(action: Int, elapsed: Long, repeat: Int = 0, flags: Int = 0) {
+                compose.activity.dispatchKeyEvent(AndroidKeyEvent(
+                    time, time + elapsed, action, AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                    repeat, 0, 0, 0, flags, InputDevice.SOURCE_DPAD,
+                ))
+            }
+            dispatch(AndroidKeyEvent.ACTION_DOWN, 0)
+            dispatch(AndroidKeyEvent.ACTION_DOWN, 550, 1, AndroidKeyEvent.FLAG_LONG_PRESS)
+            dispatch(AndroidKeyEvent.ACTION_DOWN, 650, 2)
+            assertTrue(openedOptions.isEmpty())
+            dispatch(AndroidKeyEvent.ACTION_UP, 750)
+            dispatch(AndroidKeyEvent.ACTION_UP, 760)
+        }
+        assertEquals(listOf(episodes[6].id), openedOptions)
+        assertTrue(clicked.isEmpty())
+        episode(6).assertIsFocused()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(episodes[6].id), clicked)
+    }
+
+    @Test fun remoteMenuKeyOpensOptionsWithoutPlayback() {
+        render()
+        episode(6).assertIsFocused()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_MENU)
+        assertEquals(listOf(episodes[6].id), openedOptions)
+        assertTrue(clicked.isEmpty())
+    }
+
+    @Test fun overflowMakesReadMoreReachableFromTheSelectedEpisode() {
+        val ending = "The complete closing sentence."
+        val overview = "Opening paragraph.\n\n" + "A long second paragraph with important context. ".repeat(16) + ending
+        selected = selected.copy(episodes = episodes.toMutableList().apply {
+            this[6] = BaseItem(episodes[6].data.copy(overview = overview))
+        })
+        render(chrome = true)
+        episode(6).assertIsFocused()
+        val readMore = compose.onNodeWithTag("episode-read-more")
+        readMore.assertIsDisplayed()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_UP)
+        readMore.assertIsFocused()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_DOWN)
+        episode(6).assertIsFocused()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_UP)
+        readMore.assertIsFocused()
+        capture("episode-read-more-focused")
+        readMore.performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithTag("episode-full-synopsis").assertTextEquals(overview)
+        val scroll = compose.onNodeWithTag("episode-full-synopsis").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue(scroll.maxValue() > 0)
+        compose.onNodeWithTag("lunoco-synopsis-scroll-indicator").assertIsDisplayed()
+        captureOverlay("production-synopsis")
+        compose.onNodeWithTag("episode-full-synopsis").performKeyInput { pressKey(Key.DirectionDown) }
+        assertTrue(scroll.value() > 0)
+        closeProductionOverlay()
+        readMore.assertIsFocused()
+        assertTrue(clicked.isEmpty())
+    }
+
+    @Test fun compactProductionMenuKeepsActionsAndRestoresTheFocusedEpisode() {
+        render(chrome = true, renderEpisodeMenu = true)
+        episode(6).assertIsFocused()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_MENU)
+        compose.onNodeWithTag("lunoco-episode-menu").assertIsDisplayed()
+        assertEquals(listOf(episodes[6].id), openedOptions)
+        captureOverlay("production-episode-menu")
+        repeat(4) {
+            compose.onNode(isFocused() and hasAnyAncestor(isDialog()))
+                .performKeyInput { pressKey(Key.DirectionDown) }
+        }
+        compose.onNodeWithText("Add to playlist").assertIsFocused().assertIsDisplayed()
+        closeProductionOverlay()
+        episode(6).assertIsFocused()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_MENU)
+        compose.onNode(hasText("Play") and hasAnyAncestor(isDialog()))
+            .assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        assertEquals(listOf(episodes[6].id), clicked)
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-xhdpi")
+    fun productionEpisodeRailFitsA720pViewport() {
+        render(chrome = true)
+        episode(6).assertIsFocused().assertIsDisplayed()
+        assertTrue(episode(6).getUnclippedBoundsInRoot().bottom <= 360.dp)
+        capture("production-series-720", width = 1280, height = 720)
+    }
+
+    private fun closeProductionOverlay() {
+        compose.runOnUiThread {
+            (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.activity.ComponentDialog)
+                .onBackPressedDispatcher.onBackPressed()
+        }
+        compose.waitForIdle()
+    }
+
+    private fun captureOverlay(name: String) {
+        val output = File("build/reports/tv-ui-47/$name.png")
+        output.parentFile!!.mkdirs()
+        val bitmap = compose.onNode(isDialog()).captureToImage().asAndroidBitmap()
+        output.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun shortAndMissingSynopsesDoNotOfferReadMore() {
+        selected = selected.copy(episodes = episodes.toMutableList().apply {
+            this[7] = BaseItem(episodes[7].data.copy(overview = null))
+        })
+        render()
+        compose.onNodeWithTag("episode-read-more").assertDoesNotExist()
+        sendRemoteKey(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
+        episode(7).assertIsFocused()
+        compose.onNodeWithTag("episode-read-more").assertDoesNotExist()
     }
 
     @Test fun backFromSeasonPickerRestoresTheSeasonControlAndPreviousCard() {

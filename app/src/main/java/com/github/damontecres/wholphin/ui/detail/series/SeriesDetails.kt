@@ -38,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.collectAsState
@@ -46,7 +45,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,6 +107,7 @@ import com.github.damontecres.wholphin.ui.data.AddPlaylistViewModel
 import com.github.damontecres.wholphin.ui.data.ItemDetailsDialog
 import com.github.damontecres.wholphin.ui.data.ItemDetailsDialogInfo
 import com.github.damontecres.wholphin.ui.detail.PlaylistDialog
+import com.github.damontecres.wholphin.ui.detail.episode.EpisodeSynopsisDialog
 import com.github.damontecres.wholphin.ui.discover.DiscoverRow
 import com.github.damontecres.wholphin.ui.discover.DiscoverRowData
 import com.github.damontecres.wholphin.ui.letNotEmpty
@@ -145,6 +144,7 @@ fun SeriesDetails(
     val playlistState by playlistViewModel.playlistState.collectAsState()
 
     var overviewDialog by remember { mutableStateOf<ItemDetailsDialogInfo?>(null) }
+    var synopsisEpisode by remember { mutableStateOf<BaseItem?>(null) }
     var showContextMenu by remember { mutableStateOf<ContextMenu?>(null) }
 
     var showWatchConfirmation by remember { mutableStateOf(false) }
@@ -186,6 +186,7 @@ fun SeriesDetails(
                     )
                 },
                 onShowOverview = { overviewDialog = ItemDetailsDialogInfo(it) },
+                onShowSynopsis = { synopsisEpisode = it },
                 onClearChosenStreams = {},
             )
         }
@@ -230,7 +231,8 @@ fun SeriesDetails(
                 recentSeasonFailed = state.recentSeasonFailed,
                 onSelectRecentSeason = viewModel::selectRecentSeason,
                 recentEpisodeKey = destination.recentEpisode?.episodeId?.toString(),
-                onClickRecentEpisode = { viewModel.navigateTo(Destination.Playback(it)) },
+                onClickRecentEpisode = viewModel::playRecentEpisode,
+                onRecentEpisodeSelected = viewModel::selectRecentPlaybackEpisode,
                 played = played,
                 favorite = series.data.userData?.isFavorite ?: false,
                 canDelete = state.canDeleteSeries,
@@ -249,10 +251,11 @@ fun SeriesDetails(
                 onLongClickItem = { index, season ->
                     showContextMenu =
                         ContextMenu.ForBaseItem(
-                            fromLongClick = true,
+                            fromLongClick = season.type != BaseItemKind.EPISODE,
                             item = season,
                             chosenStreams = null,
                             showGoTo = true,
+                            showGoToSeries = season.data.seriesId != destination.itemId,
                             showStreamChoices = false,
                             canDelete = viewModel.canDelete(season, preferences.appPreferences),
                             canRemoveContinueWatching = false,
@@ -325,6 +328,7 @@ fun SeriesDetails(
             preferredSubtitleLanguage = null,
         )
     }
+    synopsisEpisode?.let { EpisodeSynopsisDialog(it) { synopsisEpisode = null } }
     overviewDialog?.let { info ->
         ItemDetailsDialog(
             info = info,
@@ -396,11 +400,11 @@ fun SeriesDetailsContent(
     recentEpisodeLoading: Boolean = false,
     recentEpisodeKey: String? = null,
     onClickRecentEpisode: (BaseItem) -> Unit = {},
+    onRecentEpisodeSelected: (Int, BaseItem) -> Unit = { _, _ -> },
     recentSeasonFailed: Boolean = false,
     onSelectRecentSeason: (BaseItem, Int) -> Unit = { _, _ -> },
-) = key(series.id) {
+) = key(series.id, recentEpisodeKey) {
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
-    val episodesBringIntoView = remember { BringIntoViewRequester() }
 
     var position by rememberInt()
     val focusRequesters = remember { List(RECENT_EPISODES_ROW + 1) { FocusRequester() } }
@@ -413,50 +417,27 @@ fun SeriesDetailsContent(
         seasonFocus.tryRequestFocus()
     }
     val columnState = rememberLazyListState()
-    var recentHandled by rememberSaveable(series.id, recentEpisodeKey) { mutableStateOf(false) }
     var requestedSeason by remember { mutableStateOf<java.util.UUID?>(null) }
-    var hadContentFocus by remember { mutableStateOf(false) }
-    var preparingRecentFocus by remember { mutableStateOf(false) }
-    var recentEpisodesPositioned by remember { mutableStateOf(false) }
-    val pendingRecentFocus = recentEpisodeKey != null && !recentHandled
-    val jumpToRecent = pendingRecentFocus && !recentEpisodeLoading &&
-        recentEpisodes?.episodeId?.toString() == recentEpisodeKey
-    val restoreOnEntry by rememberUpdatedState(!jumpToRecent)
+    val enterRecentEpisodes = recentEpisodeKey != null && !recentEpisodeLoading &&
+        !showSeasons && recentEpisodes?.episodes?.isNotEmpty() == true
+
     LaunchedEffect(Unit) {
         snapshotFlow { columnState.layoutInfo.visibleItemsInfo.isNotEmpty() }.first { it }
         withFrameNanos { }
-        if (restoreOnEntry) focusRequesters.getOrNull(position)?.tryRequestFocus()
-    }
-    LaunchedEffect(jumpToRecent) {
-        if (jumpToRecent) {
-            preparingRecentFocus = true
-            snapshotFlow { columnState.layoutInfo.totalItemsCount }.first { it >= 2 }
-            // Anchor the actions and episode rail together below the floating navigation.
-            columnState.scrollToItem(1)
-            withFrameNanos { }
-            episodesBringIntoView.bringIntoView()
-            recentEpisodesPositioned = true
-        }
+        // A new page uses the Play action. A saved page restores the user's previous row.
+        // The route's episode is already selected by the rail and never drives this request.
+        focusRequesters.getOrNull(position)?.tryRequestFocus()
     }
 
     Box(
-        modifier = modifier.then(Modifier
+        modifier = modifier
             .onPreviewKeyEvent {
-                if (it.type == KeyEventType.KeyDown && pendingRecentFocus) {
-                    recentHandled = true
-                    preparingRecentFocus = false
-                }
                 if (it.type == KeyEventType.KeyDown && recentEpisodeLoading && requestedSeason != null) {
                     requestedSeason = null
                 }
-                false // Observe user intent, never intercept ordinary directional navigation.
+                false
             }
-            .onFocusChanged {
-                if (it.hasFocus) hadContentFocus = true
-                else if (hadContentFocus && !preparingRecentFocus && pendingRecentFocus) {
-                    recentHandled = true
-                }
-            }.focusGroup()),
+            .focusGroup(),
     ) {
         val railScroll = LocalBringIntoViewSpec.current
         val seriesScroll = remember { JellyLuHomeBringIntoViewSpec(inset = 0f) }
@@ -466,7 +447,7 @@ fun SeriesDetailsContent(
                 state = columnState,
                 contentPadding = PaddingValues(bottom = 80.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag("series-details-list"),
             ) {
                 item {
                     SeriesDetailsHeader(
@@ -484,7 +465,7 @@ fun SeriesDetailsContent(
                 }
                 item(key = "series-actions-and-episodes") {
                     Column(
-                        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(episodesBringIntoView),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
@@ -500,12 +481,17 @@ fun SeriesDetailsContent(
                                 scale = ButtonDefaults.scale(focusedScale = 1f),
                                 onClick = {
                                     position = HEADER_ROW
-                                    playOnClick(false)
+                                    if (recentEpisodeKey == null) {
+                                        playOnClick(false)
+                                    } else if (!recentEpisodeLoading && !recentSeasonFailed) {
+                                        recentEpisodes?.playbackEpisode?.let(onClickRecentEpisode)
+                                    }
                                 },
                                 modifier = Modifier.height(MinButtonSize)
                                     .focusRequester(focusRequesters[HEADER_ROW])
                                     .focusProperties {
                                         if (series.data.overview != null) up = overviewFocus
+                                        if (enterRecentEpisodes) down = episodeFocus
                                     },
                             ) { Text(stringResource(R.string.play), style = MaterialTheme.typography.titleSmall) }
                             Button(
@@ -514,7 +500,9 @@ fun SeriesDetailsContent(
                                     position = HEADER_ROW
                                     playOnClick(true)
                                 },
-                                modifier = Modifier.height(MinButtonSize),
+                                modifier = Modifier.height(MinButtonSize).focusProperties {
+                                    if (enterRecentEpisodes) down = episodeFocus
+                                },
                             ) { Text(stringResource(R.string.jellylu_shuffle_all), style = MaterialTheme.typography.titleSmall) }
                             recentEpisodes?.let { selection ->
                                 Button(
@@ -579,11 +567,9 @@ fun SeriesDetailsContent(
                                     loadFailed = recentSeasonFailed,
                                     showSeasons = showSeasons,
                                     seasonFocus = seasonFocus,
-                                    requestInitialFocus = (jumpToRecent && recentEpisodesPositioned) || requestedSeason == selection.season.id,
+                                    requestInitialFocus = requestedSeason == selection.season.id,
                                     onInitialFocus = {
                                         position = RECENT_EPISODES_ROW
-                                        recentHandled = true
-                                        preparingRecentFocus = false
                                         requestedSeason = null
                                     },
                                     onSelectSeason = { season, index ->
@@ -596,6 +582,7 @@ fun SeriesDetailsContent(
                                         position = RECENT_EPISODES_ROW
                                         onClickRecentEpisode(it)
                                     },
+                                    onEpisodeSelected = onRecentEpisodeSelected,
                                     onLongClick = { index, item ->
                                         position = RECENT_EPISODES_ROW
                                         onLongClickItem(index, item)

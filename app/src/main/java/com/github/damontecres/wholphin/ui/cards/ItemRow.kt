@@ -32,6 +32,10 @@ import kotlinx.coroutines.flow.first
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import com.github.damontecres.wholphin.ui.main.HomeCinematic
+import com.github.damontecres.wholphin.ui.theme.GlassTokens
 import com.github.damontecres.wholphin.ui.main.LocalJellyLuHomeCards
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -63,7 +67,8 @@ fun <T> ItemRow(
     minimumRowHeight: Dp = 0.dp,
 ) {
     val calmHome = LocalJellyLuHomeCards.current
-    val edgePadding = if (calmHome) 40.dp else horizontalPadding
+    val edgePadding = if (!calmHome) horizontalPadding else if (LocalConfiguration.current.screenWidthDp < 800)
+        HomeCinematic.CompactInset else HomeCinematic.Inset
     val state = rememberLazyListState(initialFirstVisibleItemIndex = initialPosition ?: 0)
     val firstFocus = remember { FocusRequester() }
     val focusRequester = remember { FocusRequester() }
@@ -115,7 +120,7 @@ fun <T> ItemRow(
     val currentOnLongClickItem by rememberUpdatedState(onLongClickItem)
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(if (calmHome) 4.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (calmHome) 6.dp else 8.dp),
         modifier =
             modifier.focusProperties {
                 onEnter = {
@@ -205,8 +210,8 @@ fun ItemRowTitle(
 ) = Text(
     text = title,
     style = if (LocalJellyLuHomeCards.current) {
-        MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, lineHeight = 22.sp)
+        MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, lineHeight = 22.sp, letterSpacing = (-0.3).sp, fontWeight = FontWeight.Medium)
     } else MaterialTheme.typography.titleLarge,
-    color = MaterialTheme.colorScheme.onBackground,
+    color = if (LocalJellyLuHomeCards.current) GlassTokens.Text else MaterialTheme.colorScheme.onBackground,
     modifier = modifier.padding(start = 8.dp),
 )

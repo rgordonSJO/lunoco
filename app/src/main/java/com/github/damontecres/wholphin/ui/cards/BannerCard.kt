@@ -1,6 +1,10 @@
 // Modified by Lunoco contributors. Phase 38C changes incorporated into this release source on 2026-11-22.
 package com.github.damontecres.wholphin.ui.cards
 
+import com.github.damontecres.wholphin.ui.theme.GlassTokens
+import androidx.compose.foundation.BorderStroke
+import androidx.tv.material3.Border
+import com.github.damontecres.wholphin.ui.theme.colors.LunocoUiColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -73,6 +77,7 @@ fun BannerCard(
     imageType: ImageType = ImageType.PRIMARY,
     imageContentScale: ContentScale = ContentScale.FillBounds,
     useSeriesForPrimary: Boolean = true,
+    episodeGlass: Boolean = false,
 ) {
     val calmHome = LocalJellyLuHomeCards.current
     val imageUrlService = LocalImageUrlService.current
@@ -113,10 +118,20 @@ fun BannerCard(
         onClick = { currentOnClick() },
         onLongClick = { currentOnLongClick() },
         interactionSource = interactionSource,
-        border = if (LocalLunocoContentStyle.current) {
-            CardDefaults.border(focusedBorder = LunocoContentStyle.FocusBorder)
-        } else CardDefaults.border(),
-        scale = if (calmHome) CardDefaults.scale(focusedScale = 1f) else CardDefaults.scale(),
+        border = when {
+            episodeGlass -> CardDefaults.border(focusedBorder = GlassTokens.EpisodeFocusBorder)
+            calmHome -> CardDefaults.border(focusedBorder = Border(
+                BorderStroke(2.dp, LunocoUiColors.NavigationFocusOutline), shape = RoundedCornerShape(9.dp),
+            ))
+            LocalLunocoContentStyle.current -> CardDefaults.border(focusedBorder = LunocoContentStyle.FocusBorder)
+            else -> CardDefaults.border()
+        },
+        shape = when {
+            episodeGlass -> CardDefaults.shape(GlassTokens.EpisodeCardShape)
+            calmHome -> CardDefaults.shape(RoundedCornerShape(9.dp))
+            else -> CardDefaults.shape()
+        },
+        scale = if (calmHome || episodeGlass) CardDefaults.scale(focusedScale = 1f) else CardDefaults.scale(),
         colors =
             CardDefaults.colors(
 //                containerColor = Color.Transparent,
@@ -232,7 +247,7 @@ fun BannerCardWithTitle(
     val aspectRationToUse = aspectRatio.coerceAtLeast(AspectRatios.MIN)
     val width = cardHeight * aspectRationToUse
     Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(if (calmHome) 7.dp else 4.dp),
         modifier = modifier.width(width),
     ) {
         BannerCard(
@@ -258,11 +273,11 @@ fun BannerCardWithTitle(
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                textAlign = TextAlign.Center,
+                textAlign = if (calmHome) TextAlign.Start else TextAlign.Center,
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp)
+                        .padding(horizontal = if (calmHome) 1.dp else 4.dp)
                         .enableMarquee(focusedAfterDelay),
             )
             Text(
@@ -270,11 +285,11 @@ fun BannerCardWithTitle(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,
-                textAlign = TextAlign.Center,
+                textAlign = if (calmHome) TextAlign.Start else TextAlign.Center,
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp)
+                        .padding(horizontal = if (calmHome) 1.dp else 4.dp)
                         .enableMarquee(focusedAfterDelay),
             )
         }

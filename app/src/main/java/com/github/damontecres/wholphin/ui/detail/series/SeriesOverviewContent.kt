@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,11 +49,13 @@ import com.github.damontecres.wholphin.data.model.BaseItem
 import com.github.damontecres.wholphin.data.model.Person
 import com.github.damontecres.wholphin.preferences.UserPreferences
 import com.github.damontecres.wholphin.ui.AspectRatios
+import com.github.damontecres.wholphin.ui.theme.GlassTokens
 import com.github.damontecres.wholphin.ui.cards.BannerCard
 import com.github.damontecres.wholphin.ui.cards.ExtrasRow
 import com.github.damontecres.wholphin.ui.cards.PersonRow
 import com.github.damontecres.wholphin.ui.components.ErrorMessage
 import com.github.damontecres.wholphin.ui.components.HeaderUtils
+import com.github.damontecres.wholphin.ui.detail.episode.episodeSelect
 import com.github.damontecres.wholphin.ui.components.LoadingPage
 import com.github.damontecres.wholphin.ui.components.TabDetails
 import com.github.damontecres.wholphin.ui.components.TabRow
@@ -68,9 +69,7 @@ import com.github.damontecres.wholphin.ui.tryRequestFocus
 import com.github.damontecres.wholphin.ui.util.StringStringProvider
 import com.github.damontecres.wholphin.ui.util.rememberDelayedNestedScroll
 import kotlinx.coroutines.launch
-import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.PersonKind
-import kotlin.time.Duration
 
 @Composable
 fun SeriesOverviewContent(
@@ -91,16 +90,9 @@ fun SeriesOverviewContent(
     onFocusEpisode: (Int) -> Unit,
     onClick: (BaseItem) -> Unit,
     onLongClick: (BaseItem) -> Unit,
-    playOnClick: (Duration) -> Unit,
-    watchOnClick: () -> Unit,
-    favoriteOnClick: () -> Unit,
     moreOnClick: () -> Unit,
-    overviewOnClick: () -> Unit,
     personOnClick: (Person) -> Unit,
-    canDelete: (BaseItem) -> Boolean,
-    onConfirmDelete: (BaseItem) -> Unit,
     onClickExtra: (Int, ExtrasItem) -> Unit,
-    onChooseVersion: (BaseItem, MediaSourceInfo) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -194,10 +186,8 @@ fun SeriesOverviewContent(
                     modifier = Modifier.padding(start = HeaderUtils.startPadding),
                 )
                 FocusedEpisodeHeader(
-                    preferences = preferences,
                     ep = focusedEpisode,
                     chosenStreams = chosenStreams,
-                    overviewOnClick = overviewOnClick,
                     overviewOnFocus = {
                         if (it.isFocused) {
                             scope.launch {
@@ -245,6 +235,18 @@ fun SeriesOverviewContent(
                                 if (interactionSource.collectIsFocusedAsState().value) {
                                     onFocusEpisode.invoke(episodeIndex)
                                 }
+                                val playEpisode = {
+                                    epPosition = episodeIndex
+                                    episode?.let(onClick)
+                                    Unit
+                                }
+                                val openEpisodeOptions = {
+                                    epPosition = episodeIndex
+                                    episode?.let(onLongClick)
+                                    Unit
+                                }
+                                val select = if (episode == null) Modifier
+                                    else Modifier.episodeSelect(playEpisode, openEpisodeOptions)
                                 BannerCard(
                                     name = episode?.name,
                                     item = episode,
@@ -258,14 +260,8 @@ fun SeriesOverviewContent(
                                     playPercent =
                                         episode?.data?.userData?.playedPercentage
                                             ?: 0.0,
-                                    onClick = {
-                                        epPosition = episodeIndex
-                                        if (episode != null) onClick.invoke(episode)
-                                    },
-                                    onLongClick = {
-                                        epPosition = episodeIndex
-                                        if (episode != null) onLongClick.invoke(episode)
-                                    },
+                                    onClick = playEpisode,
+                                    onLongClick = openEpisodeOptions,
                                     modifier =
                                         Modifier
                                             .ifElse(
@@ -281,7 +277,7 @@ fun SeriesOverviewContent(
                                                 } else {
                                                     Color.Transparent
                                                 },
-                                                shape = RoundedCornerShape(8.dp),
+                                                shape = GlassTokens.EpisodeCardShape,
                                             ).graphicsLayer {
                                                 alpha =
                                                     if (episodeIndex != position.episodeRowIndex) {
@@ -295,7 +291,7 @@ fun SeriesOverviewContent(
                                                         bringIntoViewRequester.bringIntoView()
                                                     }
                                                 }
-                                            }.onKeyEvent {
+                                            }.then(select).onKeyEvent {
                                                 if (episode != null && isPlayKeyUp(it)) {
                                                     onClick.invoke(episode)
                                                     return@onKeyEvent true
@@ -305,6 +301,7 @@ fun SeriesOverviewContent(
                                     interactionSource = interactionSource,
                                     cardHeight = 120.dp,
                                     useSeriesForPrimary = false,
+                                    episodeGlass = true,
                                 )
                             }
                         }
@@ -312,18 +309,9 @@ fun SeriesOverviewContent(
 //                    }
                 }
 
-                focusedEpisode?.let { ep ->
+                if (focusedEpisode != null) {
                     FocusedEpisodeFooter(
-                        preferences = preferences,
-                        ep = ep,
-                        chosenStreams = chosenStreams,
-                        playOnClick = playOnClick,
-                        moreOnClick = moreOnClick,
-                        watchOnClick = {
-                            watchOnClick.invoke()
-                            episodeRowFocusRequester.tryRequestFocus()
-                        },
-                        favoriteOnClick = favoriteOnClick,
+                        onOptions = moreOnClick,
                         buttonOnFocusChanged = {
                             if (it.isFocused) {
                                 scope.launch {
@@ -331,13 +319,7 @@ fun SeriesOverviewContent(
                                 }
                             }
                         },
-                        canDelete = canDelete.invoke(ep),
-                        onConfirmDelete = { onConfirmDelete.invoke(ep) },
-                        onChooseVersion = { onChooseVersion.invoke(ep, it) },
-                        modifier =
-                            Modifier
-                                .padding(top = 4.dp)
-                                .fillMaxWidth(),
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }

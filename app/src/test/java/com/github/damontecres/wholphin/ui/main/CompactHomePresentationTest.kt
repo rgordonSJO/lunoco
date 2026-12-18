@@ -63,8 +63,10 @@ class CompactHomePresentationTest {
         val displayed = rows.map { compactHomeOptions(it, it.viewOptions) }
         assertEquals(before, rows)
         assertEquals(90, displayed[0].heightDp)
-        assertEquals(144, displayed[1].heightDp)
-        assertEquals(90, displayed[2].heightDp)
+        assertEquals(156, displayed[1].heightDp)
+        assertEquals(14, displayed[1].spacing)
+        assertEquals(108, displayed[2].heightDp)
+        assertEquals(14, displayed[2].spacing)
         assertEquals(rows[3].viewOptions, displayed[3])
         assertEquals(AspectRatio.WIDE, displayed[2].aspectRatio)
         assertEquals(4, rows.size)

@@ -2,6 +2,9 @@
 <!-- Modified by Lunoco contributors on 2026-11-25 for the Phase 41 episode hub redesign. -->
 <!-- Modified by Lunoco contributors on 2026-11-25 for the Phase 40A episode browser. -->
 <resources>
+    <string name="episode_read_more">Read more</string>
+    <string name="episode_full_synopsis">Full synopsis</string>
+    <string name="episode_options">Episode options</string>
     <string name="app_name" translatable="false">Lunoco</string>
     <string name="app_name_long" translatable="false">Lunoco</string>
 

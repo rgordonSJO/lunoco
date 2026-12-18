@@ -74,6 +74,7 @@ class UpdateChecker @Inject constructor(
     private val mutableState = MutableStateFlow(LunocoUpdateState())
     internal val state = mutableState.asStateFlow()
     internal val session = UpdateSessionPolicy()
+    private var promptedRelease: LunocoUpdateMetadata? = null
     @Volatile internal var homeReady = false
     @Volatile private var lastInput = SystemClock.elapsedRealtime()
     internal fun userInteraction() { lastInput = SystemClock.elapsedRealtime() }
@@ -91,7 +92,10 @@ class UpdateChecker @Inject constructor(
 
     /** The normal startup preference gate; manual checks remain independent. */
     internal suspend fun checkAutomatically(enabled: Boolean) {
-        if (GITHUB_ENABLED && enabled) checkForUpdates(manual = false)
+        if (GITHUB_ENABLED && enabled && settingsAvailable()) {
+            withContext(WholphinDispatchers.IO) { pruneStaleDownloads() }
+            checkForUpdates(manual = false)
+        }
     }
 
     internal suspend fun checkForUpdates(manual: Boolean) {
@@ -126,8 +130,13 @@ class UpdateChecker @Inject constructor(
             val eligible = update != null && LunocoReleaseProtocol.eligible(update,
                 installed.versionName.orEmpty(), PackageInfoCompat.getLongVersionCode(installed), stable)
             val showManually = manualRequested || mutableState.value.manual
+            val alreadyPrompted = update != null && promptedRelease?.let {
+                it.releaseId == update.releaseId && it.versionCode == update.versionCode
+            } == true
+            val automaticOffer = update != null && !alreadyPrompted && !wasDeferred(update)
+            if (eligible && automaticOffer) session.prompted = false
             mutableState.value = when {
-                eligible && (showManually || !session.prompted) -> LunocoUpdateState(release = release, manual = showManually)
+                eligible && (showManually || automaticOffer) -> LunocoUpdateState(release = release, manual = showManually)
                 showManually && !stable -> LunocoUpdateState(notice = R.string.lunoco_updates_development)
                 showManually -> LunocoUpdateState(notice = R.string.lunoco_updates_current)
                 else -> LunocoUpdateState()
@@ -140,7 +149,33 @@ class UpdateChecker @Inject constructor(
         } finally { checkingJob = null; manualRequested = false; mutex.unlock() }
     }
 
-    internal fun presented() { session.prompted = true }
+    internal fun presented() {
+        promptedRelease = mutableState.value.release?.update
+        session.prompted = true
+    }
+
+    internal fun wasDeferred(update: LunocoUpdateMetadata): Boolean =
+        preferences.getLong("deferred_release_id", 0) > 0 &&
+            update.versionCode <= preferences.getLong("deferred_version_code", 0)
+
+    internal fun defer(update: LunocoUpdateMetadata) {
+        if (wasDeferred(update)) return
+        preferences.edit {
+            putLong("deferred_release_id", update.releaseId)
+            putLong("deferred_version_code", update.versionCode)
+        }
+    }
+
+    private fun pruneStaleDownloads() {
+        if (!downloadMutex.tryLock()) return
+        try {
+            File(context.cacheDir, "updates/$APK_NAME").takeIf {
+                it.isFile && it.lastModified() < System.currentTimeMillis() - DAY
+            }?.delete()
+        } finally {
+            downloadMutex.unlock()
+        }
+    }
     internal fun dismiss() { mutableState.value = LunocoUpdateState() }
     internal fun consumeNotice() { mutableState.value = mutableState.value.copy(notice = null) }
     fun getInstalledVersion(): Version = Version.fromString(installedInfo().versionName.orEmpty())

@@ -61,6 +61,8 @@ fun JellyLuBrowseShell(
             .filter { it !is NavDrawerItem.More }.distinctBy { it.id }
     }
     val glassBackdrop = remember(server.id, user.id) { LunocoGlassScene() }
+    val navigationBackdrop = key(server.id, user.id) { rememberNavigationBackdrop(destination is Destination.Home) }
+    val homeBackground = MaterialTheme.colorScheme.background
     val homeFocus = remember(user.id) { FocusRequester() }
     val contentFocus = remember(destination) { FocusRequester() }
     var navigationFocused by remember { mutableStateOf(false) }
@@ -84,6 +86,7 @@ fun JellyLuBrowseShell(
 
     CompositionLocalProvider(
         LocalLunocoGlassBackdrop provides glassBackdrop.takeIf { destination is Destination.Home },
+        LocalNavigationBackdrop provides navigationBackdrop,
         LocalJellyLuHomeCards provides (destination is Destination.Home),
         LocalHomeNavigationInset provides if (destination is Destination.Home) 56.dp else 0.dp,
         // Retained local name for source compatibility; it now points to top navigation.
@@ -120,6 +123,7 @@ fun JellyLuBrowseShell(
                     start = if (destination is Destination.Home) 0.dp else 24.dp,
                     end = if (destination is Destination.Home) 0.dp else 24.dp,
                 )
+                    .navigationBackdropSource(navigationBackdrop, homeBackground)
                     .focusRestorer().focusRequester(contentFocus).focusGroup(),
             ) {
                 DestinationContent(destination, preferences, onClearBackdrop, Modifier.fillMaxSize())
@@ -180,15 +184,15 @@ internal fun LunocoTopNavigation(
     CompositionLocalProvider(LocalFloatingNavigationDown provides downFocus) {
     FloatingNavigationRow(onNavigationFocus) {
         val compact = LocalFloatingNavigationCompact.current
-        BrowseButton(onProfile, Modifier.width(if (compact) 108.dp else 132.dp)) {
+        BrowseButton(onProfile, Modifier.width(if (compact) 98.dp else 126.dp)) {
             Image(painterResource(R.drawable.lunoco_wordmark), stringResource(R.string.brand_name),
-                Modifier.width(if (compact) 76.dp else 96.dp).height(26.dp))
+                Modifier.width(if (compact) 68.dp else 92.dp).height(27.dp))
             Spacer(Modifier.width(4.dp))
             Icon(Icons.Default.ArrowDropDown, stringResource(R.string.profile), Modifier.size(12.dp))
         }
         BrowseButton(onHome, selected = destination is Destination.Home,
-            modifier = Modifier.width(if (compact) 40.dp else 48.dp).focusRequester(homeFocus)) {
-            Icon(Icons.Default.Home, stringResource(R.string.home), Modifier.size(22.dp))
+            modifier = Modifier.width(40.dp).focusRequester(homeFocus)) {
+            Icon(Icons.Default.Home, stringResource(R.string.home), Modifier.size(21.dp))
         }
         groups.forEach { group ->
             key(group.tab) {

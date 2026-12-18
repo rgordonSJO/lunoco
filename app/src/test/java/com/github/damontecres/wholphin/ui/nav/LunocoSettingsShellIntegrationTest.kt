@@ -305,9 +305,13 @@ class LunocoSettingsShellIntegrationTest {
         compose.setContent {
             val density = LocalDensity.current
             val capabilityRecorded = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+            val hostView = androidx.compose.ui.platform.LocalView.current
+            val lowRam = (hostView.context.getSystemService(android.content.Context.ACTIVITY_SERVICE)
+                as android.app.ActivityManager).isLowRamDevice
             val probe = Modifier.drawWithContent {
                 if (capabilityRecorded.compareAndSet(false, true)) {
                     println("GLASS30_CANVAS_HARDWARE_ACCELERATED=" + drawContext.canvas.nativeCanvas.isHardwareAccelerated)
+                    println("PHASE48I_VIEW_ACCELERATED=${hostView.isHardwareAccelerated} LOW_RAM=$lowRam")
                 }
                 drawContent()
             }
@@ -1085,7 +1089,7 @@ class LunocoSettingsShellIntegrationTest {
         key(Key.DirectionDown)
         repeat(4) { key(Key.DirectionRight) }
         val before = compose.onNode(isFocused()).fetchSemanticsNode().boundsInRoot
-        assertEquals(288f, before.height, 1f)
+        assertEquals(312f, before.height, 1f)
         key(Key.DirectionUp)
         assert07cFocusedRow(0, "IMAGE_TO_RESUME")
         key(Key.DirectionUp)
@@ -1819,11 +1823,12 @@ class LunocoSettingsShellIntegrationTest {
         val navBottom = homeTab().fetchSemanticsNode().boundsInRoot.bottom
         assertTrue("Focused Continue Watching surface stays readable below navigation",
             card(0, 0).fetchSemanticsNode().boundsInRoot.top >= navBottom)
+        readability36Capture("phase48e-first-row-focused", 1920, 1080)
         key(Key.DirectionDown)
         card(1, 0).assertIsFocused().assertIsDisplayed()
         assertTrue("Focused Recently Added surface stays readable below navigation",
             card(1, 0).fetchSemanticsNode().boundsInRoot.top >= navBottom)
-        readability36Capture("headerless36c-1920-media-card-focused", 1920, 1080)
+        readability36Capture("phase48e-recently-added-focused", 1920, 1080)
         key(Key.DirectionRight); card(1, 1).assertIsFocused()
         key(Key.DirectionLeft); card(1, 0).assertIsFocused()
         verify(exactly = 0) { spotlightVM.play(any()) }
@@ -3345,7 +3350,7 @@ class LunocoSettingsShellIntegrationTest {
         card(0,1).assertIsFocused()
         verify(atLeast = 1) { updater.userInteraction() }
         coVerify(exactly = 0) { updater.checkForUpdates(any()) }
-        compose.onNodeWithText("Update Available").assertDoesNotExist()
+        compose.onNodeWithTag("lunoco-update-panel").assertDoesNotExist()
         unchanged()
     }
 
@@ -3394,4 +3399,260 @@ class LunocoSettingsShellIntegrationTest {
 
     @Test fun neutral35FrostedSmokeMissing() = native33Missing(com.github.damontecres.wholphin.ui.theme.LunocoGlassVariant.Balanced, com.github.damontecres.wholphin.ui.theme.LunocoGlassTreatment.FrostedSmoke)
 
+    @Test fun phase48eBright1080() = phase48eHomeCapture(true, 1920, 1080)
+    @Test fun phase48eDark1080() = phase48eHomeCapture(false, 1920, 1080)
+
+    @Test fun phase48eContinueWatchingAndRecentlyAdded() {
+        prepareSpotlightUp07c()
+        render(startOnHome = true, captureInitial = false)
+        key(Key.DirectionDown)
+        assert07cFocusedRow(0, "PHASE48E_CONTINUE_WATCHING")
+        native33Capture("phase48e-continue-watching")
+        key(Key.DirectionDown)
+        card(1, 0).assertIsFocused().assertIsDisplayed()
+        native33Capture("phase48e-recently-added")
+        unchanged()
+    }
+
+    @Test fun phase48eLongTitleWithoutArtwork() {
+        prepareSpotlightUp07c()
+        val title = "A very long featured title with no available backdrop artwork for this film"
+        every { spotlightVM.state } returns MutableStateFlow(SpotlightState(resolved = true,
+            movies = listOf(BaseItemDto(id = UUID(31, 0), type = BaseItemKind.MOVIE, name = title))))
+        render(startOnHome = true, fontScale = 1.4f, captureInitial = false)
+        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.onNodeWithText("Play").assertIsFocused().assertIsDisplayed()
+        native33Capture("phase48e-long-title-no-artwork")
+        key(Key.DirectionUp)
+        homeTab().assertIsFocused()
+    }
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-xhdpi")
+    fun phase48eBright720() = phase48eHomeCapture(true, 1280, 720)
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-xhdpi")
+    fun phase48eLargeFont720() = phase48eHomeCapture(true, 1280, 720, 1.3f)
+
+    @Test fun phase48hFeaturedMovieKeepsMetadataAndAccessibleHeading() {
+        prepareSpotlightUp07c()
+        val title = "The featured railway film"
+        every { spotlightVM.state } returns MutableStateFlow(SpotlightState(resolved = true,
+            movies = listOf(BaseItemDto(id = UUID(48, 1), type = BaseItemKind.MOVIE, name = title,
+                genres = listOf("Documentary"), productionYear = 2004, officialRating = "G",
+                overview = "A railway crew brings a steam engine back into service."))))
+        render(startOnHome = true, captureInitial = false)
+        compose.onAllNodesWithText("Spotlight", useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithText(title).assertIsDisplayed().assert(
+            SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Heading),
+        )
+        compose.onNodeWithText("Documentary  ·  2004  ·  G").assertIsDisplayed()
+        compose.onNodeWithText("A railway crew brings a steam engine back into service.").assertIsDisplayed()
+        compose.onNodeWithText("Play").assertIsDisplayed().assertIsFocused()
+        key(Key.DirectionRight)
+        compose.onNodeWithText("Details").assertIsDisplayed().assertIsFocused()
+        verify(exactly = 0) { spotlightVM.play(any()) }
+    }
+
+    @Test fun phase48iRotationKeepsFocusAndScrimmedLeadingMaterialSpatiallyCorrect() {
+        val loader = fullBleed28Loader(bright = true, multiple = true)
+        coEvery { loader.execute(any()) } coAnswers {
+            val isFirstMovie = firstArg<coil3.request.ImageRequest>().data.toString().endsWith(UUID(28, 1).toString())
+            val bitmap = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(if (isFirstMovie) 0xFFF7CF87.toInt() else 0xFF184267.toInt())
+            }
+            mockk<coil3.request.SuccessResult> { every { image } returns bitmap.asImage() }
+        }
+        render(startOnHome = true, artworkLoader = loader, captureInitial = false)
+        compose.mainClock.autoAdvance = false
+        key(Key.DirectionUp)
+        homeTab().assertIsFocused().assertIsSelected()
+        repeat(4) { key(Key.DirectionRight) }
+        compose.onNodeWithText("Home Movies").assertIsFocused().assertIsNotSelected()
+        native33Capture("phase48i-rotation-before-library-focus")
+        key(Key.DirectionRight)
+        val search = compose.onNodeWithContentDescription("Search").assertIsFocused().assertIsNotSelected()
+        native33Capture("phase48i-rotation-before-search-focus")
+        key(Key.DirectionRight)
+        settingsIcon().assertIsFocused().assertIsNotSelected()
+        val before = native33Capture("phase48i-rotation-before-settings-focus")
+        homeTab().assertIsSelected().assertIsNotFocused()
+        coVerify(exactly = 1) { loader.execute(any()) }
+
+        compose.mainClock.advanceTimeBy(10_300)
+        compose.waitForIdle()
+        compose.onNodeWithText("Cinematic B").assertIsDisplayed()
+        settingsIcon().assertIsFocused().assertIsNotSelected()
+        homeTab().assertIsSelected().assertIsNotFocused()
+        val after = native33Capture("phase48i-rotation-after-settings-focus")
+        val profile = compose.onNodeWithContentDescription("Lunoco").fetchSemanticsNode().boundsInRoot
+        val x = profile.left.toInt() + 60
+        val y = profile.bottom.toInt() - 18
+        // No Spotlight sample is injected into the fully scrimmed left of Home.
+        // Host software rendering follows the neutral fallback here.
+        assertEquals(before.getPixel(x, profile.bottom.toInt() + 8), after.getPixel(x, profile.bottom.toInt() + 8))
+        assertEquals("Leading pill must not borrow unrelated hero pixels",
+            before.getPixel(x, y), after.getPixel(x, y))
+        key(Key.DirectionLeft)
+        search.assertIsFocused()
+        native33Capture("phase48i-rotation-after-search-focus")
+        coVerify(exactly = 2) { loader.execute(any()) }
+    }
+
+    private fun phase48eHomeCapture(bright: Boolean, width: Int, height: Int, fontScale: Float = 1f) {
+        val loader = fullBleed28Loader(bright, multiple = true, patterned = true)
+        render(startOnHome = true, fontScale = fontScale, artworkLoader = loader, captureInitial = false)
+        val tone = if (bright) "bright" else "dark"
+        val suffix = "$tone-$width" + if (fontScale == 1f) "" else "-large-text"
+        compose.onAllNodesWithText("Spotlight", useUnmergedTree = true).assertCountEquals(0)
+        val title = compose.onNodeWithText("Cinematic A").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val nav = homeTab().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val copy = compose.onNodeWithText("A controlled landscape for overlay verification.")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val play = compose.onNodeWithText("Play").assertIsDisplayed().assertIsFocused()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("The movie and actions clear pinned navigation with compact spacing",
+            title.top >= nav.bottom && title.bottom <= copy.top && copy.bottom <= play.top && play.bottom <= height)
+        native33Capture("phase48h-$suffix", width, height)
+        key(Key.DirectionRight)
+        compose.onNodeWithText("Details").assertIsFocused()
+        key(Key.DirectionUp)
+        homeTab().assertIsFocused().assertIsSelected()
+        native33Capture("phase48e-nav-$suffix", width, height)
+        key(Key.DirectionDown)
+        compose.onNodeWithText("Details").assertIsFocused()
+        key(Key.DirectionDown)
+        card(0, 0).assertIsFocused().assertIsDisplayed()
+        native33Capture("phase48e-row-$suffix", width, height)
+        verify(exactly = 0) { spotlightVM.play(any()) }
+    }
+
+    // Use the same saved, local film and shelf plates on both sides of the comparison.
+    private fun captureCinemaHome(bright: Boolean) {
+        val loader = fullBleed28Loader(bright, multiple = true)
+        val plates = File("../../fixtures").canonicalFile
+        fun bitmap(name: String) = requireNotNull(android.graphics.BitmapFactory.decodeFile(
+            File(plates, "$name.png").path)) { "Missing local plate $name in $plates" }
+        val tone = if (bright) "bright" else "dark"
+        // Crop the unobstructed right side of the original TV frames, clear of all UI.
+        val scene = Bitmap.createBitmap(bitmap("scene-$tone"), 932, 114, 984, 552)
+        coEvery { loader.execute(any()) } coAnswers {
+            mockk<coil3.request.SuccessResult> { every { image } returns scene.asImage() }
+        }
+        val feature = BaseItemDto(
+            id = UUID(28, 1), type = BaseItemKind.MOVIE,
+            name = if (bright) "No Other Choice" else "The Iron Giant",
+            productionYear = if (bright) 2025 else 1999, officialRating = if (bright) "R" else "PG",
+            genres = if (bright) listOf("Crime", "Thriller") else listOf("Family", "Animation"),
+            backdropImageTags = listOf("local-$tone"),
+            overview = if (bright) "A family man finds himself out of work and decides to take the competition into his own hands."
+                else "A boy in a small coastal town discovers a giant robot and sets out to protect his extraordinary new friend.",
+        )
+        every { spotlightVM.state } returns MutableStateFlow(SpotlightState(resolved = true,
+            movies = listOf(feature, feature.copy(id = UUID(28, 2)))))
+        val shelf = bitmap("posters")
+        val posters = listOf("Klara and the Sun", "Wildwood", "Whalefall", "The Dog Stars",
+            "Street Fighter", "Breeder", "You Can Really See Everything", "Fjord")
+        val titles = listOf("Continue Watching", "Recently Added in Movies", "Recently Added in Shows")
+        val library = titles.mapIndexed { row, title ->
+            val list = posters.mapIndexed { index, name ->
+                val id = UUID(row + 1L, index + 1L)
+                val position = 600_000_000L * (10 + index * 7)
+                BaseItem(BaseItemDto(id = id, type = BaseItemKind.MOVIE, name = name,
+                    runTimeTicks = 60_000_000_000L, productionYear = 2025,
+                    userData = if (row == 0) org.jellyfin.sdk.model.api.UserItemDataDto(
+                        playbackPositionTicks = position, played = false, playCount = 0,
+                        isFavorite = false, key = "local", itemId = id) else null))
+            }
+            HomeRowLoadingState.Success(StringStringProvider(title), list,
+                rowType = if (row == 0) HomeRowConfig.ContinueWatching()
+                    else HomeRowConfig.RecentlyAdded(UUID(8, row.toLong())))
+        }
+        every { homeVM.state } returns MutableStateFlow(HomeState(LoadingState.Success,
+            LoadingState.Success, library, HomePageResolvedSettings.EMPTY))
+        val urls = posters.indices.map { index ->
+            val file = File(compose.activity.cacheDir, "poster-$index.png")
+            file.outputStream().use { output ->
+                Bitmap.createBitmap(shelf, 60 + index * 216, 565, 184, 272)
+                    .compress(Bitmap.CompressFormat.PNG, 100, output)
+            }
+            android.net.Uri.fromFile(file).toString()
+        }
+        val thumbnails = posters.indices.map { index ->
+            val file = File(compose.activity.cacheDir, "landscape-$index.png")
+            file.outputStream().use { output ->
+                Bitmap.createBitmap(shelf, 60 + index * 216, 585, 184, 104)
+                    .compress(Bitmap.CompressFormat.PNG, 100, output)
+            }
+            android.net.Uri.fromFile(file).toString()
+        }
+        every { images.getItemImageUrl(any<BaseItem>(), any(), any(), any(), any()) } answers {
+            val item = firstArg<BaseItem>()
+            val sources = if (item.id.mostSignificantBits == 1L) thumbnails else urls
+            sources[item.id.leastSignificantBits.toInt() - 1]
+        }
+        render(startOnHome = true, artworkLoader = loader, captureInitial = false)
+        compose.onNodeWithText("Play").assertIsFocused()
+        compose.waitUntil(timeoutMillis = 12_000) {
+            val card = compose.onAllNodes(hasContentDescription("Klara and the Sun", substring = true))
+                .fetchSemanticsNodes().firstOrNull()?.boundsInRoot ?: return@waitUntil false
+            val pixels = compose.onRoot().captureToImage().asAndroidBitmap()
+            // Sample the visible image relative to its card, independently of the stage height.
+            val y = card.top.toInt() + 48
+            y in 0 until pixels.height && (100..300 step 10).map { pixels.getPixel(it, y) }.distinct().size > 8
+        }
+        native33Capture("cinema-$tone")
+        if (!bright) return
+        key(Key.DirectionUp)
+        homeTab().assertIsSelected().assertIsFocused()
+        native33Capture("cinema-home")
+        settingsIcon().requestFocus().assertIsFocused()
+        homeTab().assertIsSelected()
+        native33Capture("cinema-settings")
+        homeTab().requestFocus()
+        key(Key.DirectionDown)
+        compose.onNodeWithText("Play").assertIsFocused()
+        key(Key.DirectionDown)
+        native33Capture("cinema-resume")
+        key(Key.DirectionDown)
+        native33Capture("cinema-shelf")
+        val pinned = homeTab().fetchSemanticsNode().boundsInRoot.bottom
+        fun assertCardVisible() {
+            val bounds = compose.onNode(isFocused()).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("Card must clear the pinned lane: $bounds", bounds.top >= pinned && bounds.bottom <= 1081f)
+        }
+        assertCardVisible()
+        repeat(7) { key(Key.DirectionRight) }
+        assertCardVisible()
+        native33Capture("cinema-last")
+        repeat(7) { key(Key.DirectionLeft) }
+        key(Key.DirectionUp)
+        key(Key.DirectionUp)
+        compose.onNodeWithText("Play").assertIsFocused()
+        native33Capture("cinema-return")
+        compose.mainClock.autoAdvance = false
+        try {
+            var index = 0
+            fun record(count: Int) {
+                repeat(count) {
+                    compose.mainClock.advanceTimeBy(80)
+                    native33Capture("motion-" + (index++).toString().padStart(3, '0'))
+                }
+            }
+            record(6)
+            for (direction in listOf(Key.DirectionUp, Key.DirectionRight, Key.DirectionRight,
+                Key.DirectionLeft, Key.DirectionLeft, Key.DirectionDown, Key.DirectionDown,
+                Key.DirectionDown, Key.DirectionRight, Key.DirectionUp, Key.DirectionUp)) {
+                key(direction)
+                record(if (direction == Key.DirectionDown || direction == Key.DirectionUp) 10 else 5)
+            }
+            record(8)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.onNodeWithText("Play").assertIsDisplayed().assertIsFocused()
+
+    }
+
+    @Test fun phase48tBrightHomeAndShelves() = captureCinemaHome(true)
+    @Test fun phase48tDarkHome() = captureCinemaHome(false)
 }

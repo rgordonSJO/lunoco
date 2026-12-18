@@ -175,11 +175,11 @@ internal fun compactHomeOptions(config: HomeRowConfig?, options: HomeRowViewOpti
     if (options != HomeRowViewOptions()) return options
     return when {
         homeResumeRow(config) -> options.copy(
-            heightDp = 90, spacing = 12, aspectRatio = AspectRatio.WIDE,
+            heightDp = if (config is HomeRowConfig.ContinueWatching) 108 else 90, spacing = 14, aspectRatio = AspectRatio.WIDE,
             episodeAspectRatio = AspectRatio.WIDE, imageType = ViewOptionImageType.THUMB,
             episodeImageType = ViewOptionImageType.THUMB, showTitles = true,
         )
-        config is HomeRowConfig.RecentlyAdded -> options.copy(heightDp = 144, spacing = 12)
+        config is HomeRowConfig.RecentlyAdded -> options.copy(heightDp = 156, spacing = 14)
         else -> options
     }
 }

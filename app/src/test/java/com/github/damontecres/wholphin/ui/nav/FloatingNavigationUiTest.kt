@@ -115,10 +115,59 @@ class FloatingNavigationUiTest {
         file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
     }
 
+    @Test fun composedBackdropSamplingUsesTheActualLanePosition() {
+        val scene = androidx.compose.ui.geometry.Offset(20f, 12f)
+        val lane = androidx.compose.ui.geometry.Offset(48f, 48f)
+        val region = requireNotNull(navigationFrostRegion(scene, androidx.compose.ui.unit.IntSize(1920, 1080),
+            lane, androidx.compose.ui.geometry.Size(1280f, 112f), 96f))
+        assertEquals(androidx.compose.ui.geometry.Offset(-28f, 0f), region.sourceOffset)
+        assertEquals(-36f, region.outputTop)
+        assertEquals(.5f, region.scale)
+        assertEquals(androidx.compose.ui.unit.IntSize(640, 122), region.sampleSize)
+        assertNull(navigationFrostRegion(scene, androidx.compose.ui.unit.IntSize.Zero, lane,
+            androidx.compose.ui.geometry.Size(1280f, 112f), 96f))
+    }
+
+    @Test fun renderedWordmarkCountersRevealThePillOverAWhiteScene() {
+        render(bright = true)
+        val brand = compose.onNodeWithContentDescription("Lunoco", useUnmergedTree = true)
+        val bounds = brand.fetchSemanticsNode().boundsInRoot
+        val renderedScale = minOf(bounds.width / 432f, bounds.height / 138f)
+        val top = bounds.center.y - 69 * renderedScale
+        val left = bounds.center.x - 216 * renderedScale
+        fun counters() = compose.onRoot().captureToImage().asAndroidBitmap().let { image ->
+            listOf(307, 405).map { sourceX -> image.getPixel(
+                (left + sourceX * renderedScale).toInt(), (top + 70 * renderedScale).toInt(),
+            ) }
+        }
+        val white = counters()
+        white.forEach { pixel ->
+            assertTrue("Counter must reveal the lighter pill fill", android.graphics.Color.red(pixel) > 38)
+        }
+        capture("phase48m-wordmark-white")
+    }
+
+    @Test fun idleUtilityButtonsUseTheSameMaterialOverIdenticalArtwork() {
+        render(bright = true)
+        home().requestFocus().assertIsFocused()
+        val frame = compose.onRoot().captureToImage().asAndroidBitmap()
+        fun materialPixel(button: SemanticsNodeInteraction): Int {
+            val bounds = button.assertIsNotSelected().assertIsNotFocused().fetchSemanticsNode().boundsInRoot
+            return frame.getPixel(bounds.center.x.toInt(), bounds.bottom.toInt() - 10)
+        }
+
+        assertEquals(materialPixel(search()), materialPixel(settings()))
+    }
+
     @Test fun allControlsRenderAndFocusTraversalNeverLandsOnDecoration() {
         render()
         nodes().forEach { it.assertIsDisplayed().assertHasClickAction() }
-        compose.onNodeWithText("Home").assertDoesNotExist()
+        compose.onAllNodesWithText("Home", useUnmergedTree = true).assertCountEquals(0)
+        val face = home().assertHasClickAction().fetchSemanticsNode().boundsInRoot
+        val searchFace = search().fetchSemanticsNode().boundsInRoot
+        assertEquals(searchFace.width, face.width, .1f)
+        assertEquals(searchFace.center.y, face.center.y, .1f)
+        compose.onNodeWithText("Home Movies").assertIsDisplayed()
         home().assertIsSelected()
         nodes().first().requestFocus()
         for (node in nodes().drop(1)) { key(Key.DirectionRight); node.assertIsFocused() }

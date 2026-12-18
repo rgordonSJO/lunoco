@@ -2,6 +2,7 @@ package com.github.damontecres.wholphin.ui.main
 
 import android.app.Application
 import android.content.pm.ActivityInfo
+import android.content.res.Resources
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
@@ -10,6 +11,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import com.github.damontecres.wholphin.R
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -57,7 +62,7 @@ class LunocoUpdateDialogTest {
     private var dismissals = 0
     private val release = Release(Version.fromString("1.1.0"), null, null,
         "Navigation polish. https://example.invalid is plain release-note text.", emptyList())
-    private fun render() {
+    private fun render(fontScale: Float = 1f, longLabels: Boolean = false) {
         compose.setContent {
             WholphinTheme {
                 val origin = remember { FocusRequester() }
@@ -68,9 +73,27 @@ class LunocoUpdateDialogTest {
                     }
                 }
                 LaunchedEffect(Unit) { origin.requestFocus() }
-                if (open.value) LunocoUpdateDialog(if (checking.value) null else release, downloading.value, 37,
-                    onDismiss = { open.value = false; dismissals++ },
-                    onUpdate = { updates++; downloading.value = true }, checking = checking.value)
+                val density = LocalDensity.current
+                val resources = LocalResources.current
+                val labels = remember(resources, longLabels) {
+                    if (!longLabels) resources else object : Resources(
+                        resources.assets, resources.displayMetrics, resources.configuration,
+                    ) {
+                        override fun getString(id: Int): String = when (id) {
+                            R.string.lunoco_updates_later -> "Später aktualisieren"
+                            R.string.lunoco_updates_now -> "Jetzt herunterladen und aktualisieren"
+                            else -> resources.getString(id)
+                        }
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density.density, fontScale),
+                    LocalResources provides labels,
+                ) {
+                    if (open.value) LunocoUpdateDialog(if (checking.value) null else release, downloading.value, 37,
+                        onDismiss = { open.value = false; dismissals++ },
+                        onUpdate = { updates++; downloading.value = true }, checking = checking.value)
+                }
             }
         }
         compose.onNodeWithText("Check for Updates").requestFocus().assertIsFocused()
@@ -101,7 +124,7 @@ class LunocoUpdateDialogTest {
         compose.onNodeWithText("Later").performKeyInput { pressKey(Key.DirectionCenter) }
         compose.waitForIdle()
         compose.onNodeWithText("Check for Updates").assertIsFocused()
-        compose.onNodeWithText("Update Available").assertDoesNotExist()
+        compose.onNodeWithText("Lunoco update available").assertDoesNotExist()
         assertEquals(0, updates); assertEquals(1, dismissals)
     }
     @Test fun backDismissesWithoutStartingUpdate() {
@@ -111,14 +134,14 @@ class LunocoUpdateDialogTest {
                 .onBackPressedDispatcher.onBackPressed()
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Update Available").assertDoesNotExist()
+        compose.onNodeWithText("Lunoco update available").assertDoesNotExist()
         compose.onNodeWithText("Check for Updates").assertIsFocused()
         assertEquals(0, updates); assertEquals(1, dismissals)
     }
     @Test fun updateAndCancelUseTheSameDialogWithoutMovingParentFocus() {
         render()
-        compose.onNodeWithText("Update Now").requestFocus().assertIsFocused()
-            .performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("Later").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithText("Update now").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.waitForIdle()
         compose.onNodeWithText("Downloading update… 37%").assertExists()
         compose.onNodeWithText("Cancel").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
@@ -142,13 +165,16 @@ class LunocoUpdateDialogTest {
         assertFalse(com.github.damontecres.wholphin.ui.setup.lunocoUpdateSurfaceAllowed(true, destination.value))
         assertTrue(com.github.damontecres.wholphin.ui.setup.lunocoUpdateSurfaceAllowed(false,
             com.github.damontecres.wholphin.ui.nav.Destination.Home()))
-        compose.onNodeWithText("Update Available").assertDoesNotExist()
+        assertFalse(com.github.damontecres.wholphin.ui.setup.lunocoUpdateSurfaceAllowed(
+            false, com.github.damontecres.wholphin.ui.nav.Destination.Home(), playbackActive = true,
+        ))
+        compose.onNodeWithText("Lunoco update available").assertDoesNotExist()
         compose.runOnIdle {
             destination.value = com.github.damontecres.wholphin.ui.nav.Destination.Settings(
                 com.github.damontecres.wholphin.ui.preferences.PreferenceScreenOption.BASIC)
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Update Available").assertDoesNotExist()
+        compose.onNodeWithText("Lunoco update available").assertDoesNotExist()
         io.mockk.verify(exactly = 0) { updater.presented() }
     }
 
@@ -156,7 +182,7 @@ class LunocoUpdateDialogTest {
         checking.value = true
         render()
         compose.onNodeWithText("Checking for updates…").assertExists()
-        compose.onNodeWithText("Update Now").assertDoesNotExist()
+        compose.onNodeWithText("Update now").assertDoesNotExist()
         compose.onNodeWithText("Cancel").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.waitForIdle()
         compose.onNodeWithText("Checking for updates…").assertDoesNotExist()
@@ -164,4 +190,22 @@ class LunocoUpdateDialogTest {
         assertEquals(0, updates); assertEquals(1, dismissals)
     }
 
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-xhdpi")
+    fun compactUpdateOfferFitsAt720pWithLargerTextAndLongLabels() {
+        render(fontScale = 1.35f, longLabels = true)
+        val later = compose.onNodeWithText("Später aktualisieren").assertIsFocused()
+        val update = compose.onNodeWithText("Jetzt herunterladen und aktualisieren").assertIsDisplayed()
+        later.performKeyInput { pressKey(Key.DirectionDown) }
+        update.assertIsFocused()
+        update.performKeyInput { pressKey(Key.DirectionUp) }
+        later.assertIsFocused()
+        val file = File("build/reports/lunoco-updates-artwork-perf/update-dialog-720.png")
+        file.parentFile!!.mkdirs()
+        compose.onNode(isDialog()).captureToImage().asAndroidBitmap().let { bitmap ->
+            assertEquals(1280, bitmap.width)
+            assertEquals(720, bitmap.height)
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
 }

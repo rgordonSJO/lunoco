@@ -11,13 +11,13 @@ object LunocoUiColors {
     val ProgressTrack = Color(0xFF334458)
 
     // Scoped floating controls / Spotlight accents; global cards and progress stay unchanged.
-    val GlassCharcoal = Color(0xFF141414)
+    val GlassCharcoal = Color(0xFF1B2D40)
     val GlassPrimaryContent = Color(0xFF141414)
     val SpotlightAccent = Color(0xFFE4E4E0)
     val NavigationSurface = Color(0xEB141414)
-    val NavigationSelected = Color(0xFF2C2C2C)
-    val NavigationFocused = Color(0xFF333333)
-    val NavigationBorder = Color(0xFF777777)
-    val NavigationFocusOutline = Color(0xFFE0E0E0)
+    val NavigationSelected = Color(0xFF304963)
+    val NavigationFocused = Color(0xFF395771)
+    val NavigationBorder = Color(0xFF62778B)
+    val NavigationFocusOutline = Color(0xFFDBF2FF)
     val NavigationIvory = Color(0xFFF1F0EC)
 }

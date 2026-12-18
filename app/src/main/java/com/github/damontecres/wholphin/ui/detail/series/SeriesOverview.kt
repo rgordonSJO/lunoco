@@ -29,6 +29,7 @@ import com.github.damontecres.wholphin.ui.data.AddPlaylistViewModel
 import com.github.damontecres.wholphin.ui.data.ItemDetailsDialog
 import com.github.damontecres.wholphin.ui.data.ItemDetailsDialogInfo
 import com.github.damontecres.wholphin.ui.detail.PlaylistDialog
+import com.github.damontecres.wholphin.ui.detail.episode.EpisodeSynopsisDialog
 import com.github.damontecres.wholphin.ui.nav.Destination
 import com.github.damontecres.wholphin.ui.rememberInt
 import com.github.damontecres.wholphin.util.DataLoadingState
@@ -98,6 +99,7 @@ fun SeriesOverview(
     }
 
     var overviewDialog by remember { mutableStateOf<ItemDetailsDialogInfo?>(null) }
+    var synopsisEpisode by remember { mutableStateOf<BaseItem?>(null) }
     var showContextMenu by remember { mutableStateOf<ContextMenu?>(null) }
     var showPlaylistDialog by remember { mutableStateOf<UUID?>(null) }
     val playlistState by playlistViewModel.playlistState.collectAsState()
@@ -135,6 +137,7 @@ fun SeriesOverview(
                     )
                 },
                 onShowOverview = { overviewDialog = ItemDetailsDialogInfo(it) },
+                onShowSynopsis = { synopsisEpisode = it },
                 onClearChosenStreams = {
                     val focusedEpisode =
                         (state.episodes as? EpisodeList.Success)
@@ -238,7 +241,7 @@ fun SeriesOverview(
                 onLongClick = { ep ->
                     showContextMenu =
                         ContextMenu.ForBaseItem(
-                            fromLongClick = true,
+                            fromLongClick = false,
                             item = ep,
                             chosenStreams = chosenStreams,
                             showGoTo = false,
@@ -248,30 +251,6 @@ fun SeriesOverview(
                             canRemoveNextUp = false,
                             actions = contextActions,
                         )
-                },
-                playOnClick = { resume ->
-                    rowFocused = EPISODE_ROW
-                    episodeList?.getOrNull(position.episodeRowIndex)?.let {
-                        viewModel.release()
-                        viewModel.navigateTo(
-                            Destination.Playback(
-                                it.id,
-                                resume.inWholeMilliseconds,
-                            ),
-                        )
-                    }
-                },
-                watchOnClick = {
-                    episodeList?.getOrNull(position.episodeRowIndex)?.let {
-                        val played = it.data.userData?.played ?: false
-                        viewModel.setWatched(it.id, !played, position.episodeRowIndex)
-                    }
-                },
-                favoriteOnClick = {
-                    episodeList?.getOrNull(position.episodeRowIndex)?.let {
-                        val favorite = it.data.userData?.isFavorite ?: false
-                        viewModel.setFavorite(it.id, !favorite, position.episodeRowIndex)
-                    }
                 },
                 moreOnClick = {
                     episodeList?.getOrNull(position.episodeRowIndex)?.let { ep ->
@@ -289,11 +268,6 @@ fun SeriesOverview(
                             )
                     }
                 },
-                overviewOnClick = {
-                    episodeList?.getOrNull(position.episodeRowIndex)?.let {
-                        overviewDialog = ItemDetailsDialogInfo(it)
-                    }
-                },
                 personOnClick = {
                     rowFocused =
                         if (it.type == PersonKind.GUEST_STAR) GUEST_STAR_ROW else CAST_AND_CREW_ROW
@@ -308,9 +282,6 @@ fun SeriesOverview(
                     rowFocused = EXTRAS_ROW
                     viewModel.navigateTo(extra.destination)
                 },
-                canDelete = { viewModel.canDelete(it, preferences.appPreferences) },
-                onConfirmDelete = viewModel::deleteItem,
-                onChooseVersion = contextActions.onChooseVersion,
                 modifier = modifier,
             )
         }
@@ -323,6 +294,7 @@ fun SeriesOverview(
             preferredSubtitleLanguage = preferredSubtitleLanguage,
         )
     }
+    synopsisEpisode?.let { EpisodeSynopsisDialog(it) { synopsisEpisode = null } }
     overviewDialog?.let { info ->
         ItemDetailsDialog(
             info = info,

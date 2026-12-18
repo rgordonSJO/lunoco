@@ -8,6 +8,7 @@ package com.github.damontecres.wholphin.ui.detail.series
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import com.github.damontecres.wholphin.ui.theme.GlassTokens
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -44,7 +46,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.text.HtmlCompat
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.MaterialTheme
@@ -53,6 +54,9 @@ import com.github.damontecres.wholphin.R
 import com.github.damontecres.wholphin.data.model.BaseItem
 import com.github.damontecres.wholphin.ui.AspectRatios
 import com.github.damontecres.wholphin.ui.cards.BannerCard
+import com.github.damontecres.wholphin.ui.detail.episode.EpisodeSynopsisPreview
+import com.github.damontecres.wholphin.ui.detail.episode.episodeSelect
+import com.github.damontecres.wholphin.ui.detail.episode.plainEpisodeSynopsis
 import com.github.damontecres.wholphin.ui.formatSeasonNumber
 import com.github.damontecres.wholphin.ui.main.JellyLuHomeBringIntoViewSpec
 import com.github.damontecres.wholphin.ui.rememberInt
@@ -80,14 +84,7 @@ private fun episodeLabel(episode: BaseItem?, seasonNumber: Int? = null): String 
     }
 }
 
-private fun plainEpisodeOverview(overview: String?): String? =
-    overview?.takeIf(String::isNotBlank)?.let {
-        HtmlCompat.fromHtml(it, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim().takeIf(String::isNotEmpty)
-    }
-
 private val EpisodeRailGutter = 14.dp
-
-private val overviewWhitespace = Regex("[\\s\\u00A0]+")
 
 @Composable
 internal fun SeriesEpisodeRow(
@@ -101,6 +98,7 @@ internal fun SeriesEpisodeRow(
     onInitialFocus: () -> Unit,
     onSelectSeason: (BaseItem, Int) -> Unit,
     onClick: (BaseItem) -> Unit,
+    onEpisodeSelected: (Int, BaseItem) -> Unit = { _, _ -> },
     onLongClick: (Int, BaseItem) -> Unit,
     episodeFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
@@ -152,16 +150,17 @@ internal fun SeriesEpisodeRow(
             } else {
                 val episode = episodes.getOrNull(index)
                 val overviewText = episode?.data?.overview
-                val overview = remember(overviewText) {
-                    plainEpisodeOverview(overviewText)?.replace(overviewWhitespace, " ")
-                }
+                val overview = remember(overviewText) { plainEpisodeSynopsis(overviewText) }
+                val synopsisFocus = remember { FocusRequester() }
+                var synopsisOverflow by remember(overview) { mutableStateOf(false) }
+                val label = episodeLabel(episode, episode?.data?.parentIndexNumber ?: selection.season.indexNumber)
                 Column(Modifier.fillMaxWidth().padding(horizontal = SeriesDetailsInset)) {
                     Text(
                         text = when {
                             loading -> stringResource(R.string.loading)
                             loadFailed -> stringResource(R.string.episode_browser_season_error)
                             episodes.isEmpty() -> stringResource(R.string.episode_browser_empty)
-                            else -> episodeLabel(episode, episode?.data?.parentIndexNumber ?: selection.season.indexNumber)
+                            else -> label
                         },
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
@@ -169,13 +168,17 @@ internal fun SeriesEpisodeRow(
                         modifier = Modifier.fillMaxWidth().testTag("series-episode-title"),
                     )
                     if (episodes.isNotEmpty()) {
-                        Text(
-                            text = overview.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            minLines = 2,
+                        EpisodeSynopsisPreview(
+                            title = label,
+                            synopsis = overview,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(0.58f).testTag("series-episode-description"),
+                            textWidth = 0.58f,
+                            reserveLines = true,
+                            readMoreModifier = Modifier.focusRequester(synopsisFocus).focusProperties {
+                                up = seasonFocus
+                                down = selectedEpisodeFocus
+                            },
+                            onOverflowChanged = { synopsisOverflow = it },
                         )
                     }
                 }
@@ -183,7 +186,7 @@ internal fun SeriesEpisodeRow(
                     val imageHeight = 88.dp
                     LazyRow(
                         state = rowState,
-                        contentPadding = PaddingValues(horizontal = EpisodeRailGutter, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = EpisodeRailGutter, vertical = GlassTokens.Gap),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = SeriesDetailsInset - EpisodeRailGutter)
                             .focusRestorer(selectedEpisodeFocus)
@@ -202,6 +205,7 @@ internal fun SeriesEpisodeRow(
                                     aspectRatio = AspectRatios.WIDE,
                                     cardHeight = imageHeight,
                                     useSeriesForPrimary = false,
+                                    episodeGlass = true,
                                     onClick = { item?.let(onClick) },
                                     onLongClick = { item?.let { onLongClick(itemIndex, it) } },
                                     modifier = Modifier
@@ -209,8 +213,17 @@ internal fun SeriesEpisodeRow(
                                             Modifier.focusRequester(selectedEpisodeFocus)
                                                 .focusRequester(episodeFocusRequester)
                                         } else Modifier)
-                                        .focusProperties { up = seasonFocus }
-                                        .onFocusChanged { if (it.isFocused) selectedIndex = itemIndex }
+                                        .focusProperties { up = if (synopsisOverflow) synopsisFocus else seasonFocus }
+                                        .onFocusChanged {
+                                            if (it.isFocused) {
+                                                selectedIndex = itemIndex
+                                                item?.let { episode -> onEpisodeSelected(itemIndex, episode) }
+                                            }
+                                        }
+                                        .then(if (item == null) Modifier else Modifier.episodeSelect(
+                                            onPlay = { onClick(item) },
+                                            onOptions = { onLongClick(itemIndex, item) },
+                                        ))
                                         .testTag("recent-series-episode-${item?.id}")
                                         .semantics { contentDescription = label },
                                 )

@@ -100,9 +100,8 @@ class LunocoGlassMaterialUiTest {
     }
 
 
-    @Test fun adaptive36bAllActualNavigationCentersOccludeWhiteGlyphsButGapsStayOpen() {
+    @Test fun fallbackNavigationTintsReduceUnderlyingWhiteContrastAndKeepGapsOpen() {
         val scene = LunocoGlassScene().apply { available = true }
-        val scrolled = mutableStateOf(true)
         var bright by mutableStateOf(false)
         var glyphs by mutableStateOf(false)
         val libraries = listOf("Movies" to org.jellyfin.sdk.model.api.CollectionType.MOVIES,
@@ -116,7 +115,6 @@ class LunocoGlassMaterialUiTest {
         }
         compose.setContent {
             CompositionLocalProvider(LocalLunocoGlassBackdrop provides scene) {
-                com.github.damontecres.wholphin.ui.main.BindHomeNavigationScroll(scrolled)
                 MaterialTheme(colorScheme = JellyLuThemeColors.darkScheme) {
                     Box(Modifier.fillMaxSize().background(if (bright) Color.White else Color.Black)) {
                         if (glyphs) Text(("WHITE SPOTLIGHT GLYPHS ").repeat(50), color = Color.White,
@@ -163,49 +161,36 @@ class LunocoGlassMaterialUiTest {
             val white = centers()
             save("adaptive36b-" + (if (focus === home) "home" else "settings") + "-dark-white")
             for (i in nodes.indices) {
-                assertArrayEquals("Actual control $i blocks white underlying glyphs", black[i], letters[i])
-                assertArrayEquals("Actual control $i blocks white underlying artwork", black[i], white[i])
+                val differences = black[i].indices.map { pixel ->
+                    android.graphics.Color.red(white[i][pixel]) - android.graphics.Color.red(black[i][pixel])
+                }
+                assertTrue("Pill remains translucent", differences.any { it > 0 })
+                assertTrue("Neutral fallback keeps the background subdued", differences.max() < 110)
+                assertTrue("White background content cannot brighten the pill beyond its contrast budget",
+                    letters[i].indices.all { pixel ->
+                        android.graphics.Color.red(letters[i][pixel]) - android.graphics.Color.red(black[i][pixel]) < 110
+                    })
             }
             assertEquals(Color.White.toArgb(), bitmap().getPixel(1450, 1))
             home.assertIsSelected()
             focus.assertIsFocused()
         }
-        compose.runOnIdle { scrolled.value = false }
-        val clear = centers()
-        compose.runOnIdle { bright = false }
-        val clearBlack = centers()
-        save("adaptive36b-clear-return")
-        assertTrue("Top mode still transmits artwork", clear.indices.all { !clear[it].contentEquals(clearBlack[it]) })
-        assertTrue("95% source-over would still transmit visible white-glyph energy", (255f * (1f - .95f)) > 12f)
-        for (color in listOf(LunocoUiColors.GlassCharcoal, LunocoUiColors.NavigationSelected, LunocoUiColors.NavigationFocused))
-            assertTrue("Opaque state retains readable ivory contrast", contrast(LunocoUiColors.NavigationIvory, color) >= 4.5)
     }
 
-    @Test fun adaptive36bRegistrationReleasesAndCannotClearANewerHomeOwner() {
+    @Test fun artworkAvailabilityBelongsToTheCurrentHeroComposition() {
         val scene = LunocoGlassScene()
-        val first = mutableStateOf(true)
-        val replacement = mutableStateOf(false)
-        var bind by mutableStateOf(true)
-        var home by mutableStateOf(true)
+        var active by mutableStateOf(true)
         compose.setContent {
-            CompositionLocalProvider(LocalLunocoGlassBackdrop provides scene.takeIf { home }) {
-                if (bind) com.github.damontecres.wholphin.ui.main.BindHomeNavigationScroll(first)
+            CompositionLocalProvider(LocalLunocoGlassBackdrop provides scene) {
+                if (active) LunocoGlassArtworkSource(hasArtwork = true) {}
                 BrowseButton({}, Modifier.width(120.dp)) { Text("Movies") }
             }
         }
         compose.waitForIdle()
-        assertSame(first, scene.navigationScrolled)
-        compose.runOnIdle { scene.navigationScrolled = replacement; bind = false }
+        compose.runOnIdle { active = false }
         compose.waitForIdle()
-        assertSame("Old owner disposal must preserve a newer registration", replacement, scene.navigationScrolled)
-        compose.runOnIdle { bind = true }
-        compose.waitForIdle()
-        assertSame(first, scene.navigationScrolled)
-        compose.runOnIdle { home = false }
-        compose.waitForIdle()
-        assertNull("Non-Home cannot retain the Home scroll registration", scene.navigationScrolled)
+        assertFalse("Disposing the hero clears availability", scene.available)
     }
-
 
     @Test fun balancedIsTheProductionDefaultWithoutAProvider() {
         var actual: LunocoGlassVariant? = null

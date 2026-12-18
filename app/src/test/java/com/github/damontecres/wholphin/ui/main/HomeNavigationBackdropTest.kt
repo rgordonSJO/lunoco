@@ -1,23 +1,25 @@
 package com.github.damontecres.wholphin.ui.main
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.IntSize
+import com.github.damontecres.wholphin.ui.nav.navigationFrostRegion
 import org.junit.Assert.*
 import org.junit.Test
 
 class HomeNavigationBackdropTest {
-    @Test fun firstScrollPixelProtectsHeaderAndExactTopRestoresArtwork() {
-        assertFalse(homeNavigationBackdropRequired(0, 0))
-        assertTrue(homeNavigationBackdropRequired(0, 1))
-        assertTrue(homeNavigationBackdropRequired(0, 300))
-        assertTrue(homeNavigationBackdropRequired(1, 0))
-        assertTrue(homeNavigationBackdropRequired(8, 0))
-        assertFalse(homeNavigationBackdropRequired(0, 0))
+    @Test fun a4kHomeUsesOneBoundedNavigationStrip() {
+        val region = requireNotNull(navigationFrostRegion(Offset.Zero, IntSize(3840, 2160),
+            Offset.Zero, Size(3840f, 224f), 192f))
+        assertEquals(1024, region.sampleSize.width)
+        assertTrue(region.sampleSize.height <= 160)
+        assertEquals(0f, region.outputTop, 0f)
+        assertEquals(0f, region.sourceOffset.x, 0f)
+        assertEquals(0f, region.sourceOffset.y, 0f)
     }
-    @Test fun scrolledNavigationTintsAreOpaqueAndNeutral() {
-        val colors = com.github.damontecres.wholphin.ui.theme.colors.LunocoUiColors
-        for (tint in listOf(colors.GlassCharcoal, colors.NavigationSelected, colors.NavigationFocused)) {
-            assertEquals(1f, tint.alpha)
-            assertEquals(tint.red, tint.green)
-            assertEquals(tint.green, tint.blue)
-        }
+
+    @Test fun offscreenLaneHasNoUsableSource() {
+        assertNull(navigationFrostRegion(Offset.Zero, IntSize(1920, 1080),
+            Offset(0f, 1080f), Size(1920f, 112f), 96f))
     }
 }
